@@ -1,0 +1,105 @@
+﻿**********************
+Windows PowerShell transcript start
+Start time: 20261130060410
+Username: Home\karthnal
+RunAs User: Home\karthnal
+Configuration Name: 
+Machine: HOME (Microsoft Windows NT 10.0.26300.0)
+Host Application: powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File C:\Users\karthnal\Documents\GitHub\Deployables\QWEN Image\Install-QwenImage.ps1 -NoPause
+Process ID: 44248
+PSVersion: 5.1.26100.9818
+PSEdition: Desktop
+PSCompatibleVersions: 1.0, 2.0, 3.0, 4.0, 5.0, 5.1.26100.9818
+BuildVersion: 10.0.26100.9818
+CLRVersion: 4.0.30319.42000
+WSManStackVersion: 3.0
+PSRemotingProtocolVersion: 2.3
+SerializationVersion: 1.1.0.1
+**********************
+
+Qwen-Image local setup for Windows (create and edit images)
+-----------------------------------------------------------
+PowerShell 5.1.26100.9818   2026-11-30 06:04:10
+Log file: C:\Users\karthnal\Documents\GitHub\Deployables\QWEN Image\Install-QwenImage.log
+
+== [1/6] Hardware check
+  [ok]   Microsoft Windows 11 Pro (build 26300)
+  [ok]   CPU: AMD Ryzen 7 9800X3D 8-Core Processor (8 cores)
+  [ok]   RAM: 62 GB
+  [ok]   GPU: NVIDIA GeForce RTX 3060, 12 GB VRAM (driver 621.24)
+  [warn] GPU: AMD Radeon(TM) Graphics, 2.0 GB. Not usable: integrated graphics.
+  [ok]   Disk: 173 GB free at C:\Users\karthnal\QwenImage
+
+  [ok]   Verdict: good. 12 GB VRAM runs it, with ComfyUI moving the encoder in and out of system RAM.
+  [..]   ComfyUI build for this machine: NVIDIA (CUDA 13.0)
+
+== [2/6] Choose setup
+
+   #  Setup   Download   Steps   Notes
+ * 1  Turbo   ~17 GB     8       Fast. Best pick under 16 GB VRAM or on CPU.
+   2  Base    ~17 GB     25      Best quality, about 3x slower per image.
+   3  Both    ~25 GB     8 / 25  Shares the encoder and VAE between them.
+
+   * recommended for this machine: Turbo
+   Every setup can both create images from text and edit existing images.
+   Licence: Qwen-Image-2.1 weights are research / non-commercial use (Qwen Research License).
+
+  [ok]   Setup: Turbo
+
+== [3/6] ComfyUI install
+  [ok]   Disk space is enough (about 34 GB needed, 173 GB free)
+  [..]   Downloading ComfyUI portable: ComfyUI_windows_portable_nvidia.7z
+  [ok]   ComfyUI_windows_portable_nvidia.7z: 1,989 MB in 1m 9s
+  [..]   Unpacking with C:\Program Files\7-Zip\7z.exe (this takes a few minutes; 7-Zip shows its own percentage below)
+
+  [ok]   Unpacked in 1m 16s
+  [ok]   ComfyUI installed at C:\Users\karthnal\QwenImage\ComfyUI_windows_portable
+  [ok]   Launcher: C:\Users\karthnal\QwenImage\ComfyUI_windows_portable\run_nvidia_gpu.bat
+
+== [4/6] Model download
+  [..]   File 1 of 3: Turbo image model (8 steps), about 7.3 GB
+  [ok]   qwen_image_2.1_turbo_int8_convrot.safetensors: 6,921 MB in 2m 3s
+  [..]   File 2 of 3: Text and image encoder, about 9.4 GB
+  [ok]   qwen3vl_8b_int8_convrot.safetensors: 8,918 MB in 2m 39s
+  [..]   File 3 of 3: VAE, about 0.5 GB
+  [ok]   qwen_image_2.1_vae_bf16.safetensors: 644 MB in 12s
+
+== [5/6] Workflows
+  [ok]   image_qwen_image_2_1_turbo_t2i.json: 0 MB in 0s
+  [ok]   image_qwen_image_2_1_turbo_image_edit.json: 0 MB in 1s
+  [ok]   Start file written: C:\Users\karthnal\QwenImage\Start Qwen Image.cmd
+
+== [6/6] Start and test
+PS>TerminatingError(Invoke-RestMethod): "Unable to connect to the remote server"
+  [..]   Starting ComfyUI in its own window (the first start is the slowest)...
+PS>TerminatingError(Invoke-RestMethod): "Unable to connect to the remote server"
+PS>TerminatingError(Invoke-RestMethod): "Unable to connect to the remote server"
+PS>TerminatingError(Invoke-RestMethod): "Unable to connect to the remote server"
+PS>TerminatingError(Invoke-RestMethod): "Unable to connect to the remote server"
+PS>TerminatingError(Invoke-RestMethod): "Unable to connect to the remote server"
+PS>TerminatingError(Invoke-RestMethod): "Unable to connect to the remote server"
+PS>TerminatingError(Invoke-RestMethod): "Unable to connect to the remote server"
+  [ok]   ComfyUI 0.46.0 is running at http://127.0.0.1:8188
+  [ok]   Device: cuda:0 NVIDIA GeForce RTX 3060 : cudaMallocAsync, 12 GB VRAM visible to ComfyUI
+
+== Summary
+  [ok]   Hardware check     62 GB RAM, NVIDIA GeForce RTX 3060, good
+  [ok]   Choose setup       Turbo
+  [ok]   ComfyUI install    NVIDIA (CUDA 13.0) at C:\Users\karthnal\QwenImage\ComfyUI_windows_portable
+  [ok]   Model download     3 files in place (3 downloaded this run)
+  [ok]   Workflows          2 workflows saved
+  [ok]   Start and test     ComfyUI 0.46.0, cuda: cuda:0 NVIDIA GeForce RTX 3060 : cudaMallocAsync
+
+== Ready
+  Open in your browser:  http://127.0.0.1:8188
+  Start it next time:    C:\Users\karthnal\QwenImage\Start Qwen Image.cmd
+  Create an image:       Workflows panel (press W) > image_qwen_image_2_1_..._t2i > type a prompt > Run
+  Edit an image:         Workflows panel > ..._image_edit > load your picture > describe the change > Run
+  Results are saved in:  C:\Users\karthnal\QwenImage\ComfyUI_windows_portable\ComfyUI\output
+  Tips: start at 1024x1024; the first run loads about 17 GB of weights, so it is slower than later runs.
+
+Full log saved to: C:\Users\karthnal\Documents\GitHub\Deployables\QWEN Image\Install-QwenImage.log
+**********************
+Windows PowerShell transcript end
+End time: 20261130061226
+**********************

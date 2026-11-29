@@ -54,3 +54,35 @@ Log file: C:\Users\karthnal\Documents\GitHub\Deployables\Install-Qwen.log
   [..]   Checking the installer signature...
   [ok]   Installer signature valid (CN=Ollama Inc., O=Ollama Inc., L=Toronto, S=Ontario, C=CA, SERIALNUMBER=2713355, OID.2.5.4.15=Private Organization, OID.1.3.6.1.4.1.311.60.2.1.2=Ontario, OID.1.3.6.1.4.1.311.60.2.1.3=CA)
   [..]   Installing Ollama silently (no admin rights needed)...
+  [ok]   Installer finished in 59s
+  [ok]   Ollama installed at C:\Users\karthnal\AppData\Local\Programs\Ollama\ollama.exe
+PS>TerminatingError(Invoke-RestMethod): "The operation has timed out."
+PS>TerminatingError(Invoke-RestMethod): "The operation has timed out."
+  [ok]   Ollama 0.40.19 is running at http://127.0.0.1:11434
+
+== [4/5] Download models
+  [..]   Model 1 of 1: pulling qwen3.5:9b (Ollama shows its own progress bar below)
+
+  [ok]   qwen3.5:9b downloaded in 1m 9s
+
+== [5/5] Test run
+  [..]   Loading qwen3.5:9b and sending a test prompt (first load can take a minute)...
+  [ok]   Reply: Hello! I'm Qwen3.5.
+  [ok]   Speed: 54.3 tokens/sec
+  [ok]   Running 100% on the GPU.
+
+== Ready
+  Chat in a terminal:    ollama run qwen3.5:9b
+  Chat in a window:      open "Ollama" from the Start menu
+  API for your own code: http://127.0.0.1:11434  (OpenAI-compatible at http://127.0.0.1:11434/v1)
+  List / remove models:  ollama list   |   ollama rm <tag>
+  Try another size:      re-run this script, or  ollama pull <tag>
+
+== Summary
+  [ok]   Hardware check     62 GB RAM, NVIDIA GeForce RTX 3060 12 GB
+  [ok]   Choose models      qwen3.5:9b
+  [ok]   Ollama runtime     Ollama 0.40.19
+  [ok]   Download models    qwen3.5:9b
+  [ok]   Test run           qwen3.5:9b at 54.3 tokens/sec, 100% GPU
+
+Full log saved to: C:\Users\karthnal\Documents\GitHub\Deployables\Install-Qwen.log
