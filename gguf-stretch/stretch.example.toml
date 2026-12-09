@@ -1,0 +1,46 @@
+# Copy to stretch.toml and edit. Run "gguf-stretch devices" to see your RAM and NVIDIA cards,
+# and "gguf-stretch plan" to check where each model would land before starting anything.
+
+listen = "127.0.0.1:8080"
+models_dir = "D:/AI/gguf"      # every .gguf here becomes a model named after its file
+default_ctx = 4096
+idle_minutes = 30              # unload a model nobody used for this long; 0 = never
+on_pressure = "spill"          # "spill": keep everything loaded, new models take slower memory
+                               # "evict": unload idle models so the new one gets the fast memory
+load_timeout_secs = 1800       # big models read from a hard disk can take a long time
+
+[ram]
+reserve_mb = 4096              # RAM left alone for Windows and your other programs
+# total_mb = 65536             # only needed if the installed RAM is detected wrongly
+# threads = 8
+
+# A backend is one llama-server build plus the cards that build can use, listed in the
+# order llama-server itself lists them. Old cards need an old build, so they get their own.
+[[backend]]
+name = "k80"
+server = "C:/llama/cuda11.4/llama-server.exe"
+# args = ["--no-mmap"]         # extra llama-server flags for every model on this backend
+# env = { CUDA_VISIBLE_DEVICES = "0,1" }
+
+[[backend.device]]             # a Tesla K80 is two 12 GB GPUs on one board
+name = "K80 half A"
+vram_mb = 11441
+speed = 3                      # system RAM is 1; only the order matters
+[[backend.device]]
+name = "K80 half B"
+vram_mb = 11441
+speed = 3
+
+# No device list = a build that runs on the CPU and system RAM only.
+[[backend]]
+name = "cpu"
+server = "C:/llama/cpu/llama-server.exe"
+
+# Optional per-model settings. Models found in models_dir need no entry.
+[models.qwen-coder]
+path = "D:/AI/gguf/qwen2.5-coder-32b-q4_k_m.gguf"
+ctx = 8192
+aliases = ["gpt-4o"]           # lets clients with a fixed model name reach it
+# backend = "k80"              # pin to one backend
+# max_gpu_layers = 20
+# args = ["--jinja"]

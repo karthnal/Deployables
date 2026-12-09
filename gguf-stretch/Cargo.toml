@@ -1,0 +1,17 @@
+[package]
+name = "gguf-stretch"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+axum = "0.8.9"
+bytes = "1.12.2"
+clap = { version = "4.6.10", features = ["derive"] }
+futures-util = "0.3.34"
+reqwest = { version = "0.13.5", default-features = false, features = ["stream", "json"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "process", "signal", "time", "sync", "fs", "io-util", "net"] }
+toml = "1.2.3"
