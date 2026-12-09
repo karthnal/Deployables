@@ -12,11 +12,17 @@ A small Rust layer that sits in front of [llama.cpp](https://github.com/ggml-org
 
 It is slower than fitting everything on one modern GPU. That is the trade.
 
+See [docs/nodes.md](docs/nodes.md) for what hardware can be a node — Android phones (via
+Termux, no root), PS4s, mini-PCs, Raspberry Pis — and what can't (iPhones, Xbox One).
+
 ## Build
 
 ```bash
 cargo build --release
 ```
+
+Builds for ARM64 too (`cargo build --release --target aarch64-unknown-linux-gnu`, or just
+build it in Termux on the phone), so phones are first-class nodes.
 
 The binary is `target/release/gguf-stretch` (`.exe` on Windows). It does not contain
 llama.cpp: point it at one or more `llama-server` builds in the config.
