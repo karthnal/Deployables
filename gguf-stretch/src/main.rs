@@ -122,11 +122,14 @@ async fn serve(cfg: Config) -> Result<()> {
     let listen = cfg.listen.clone();
     let manager = Manager::new(cfg, total);
     eprintln!(
-        "gguf-stretch: {} model(s), {} backend(s), RAM budget {}",
+        "gguf-stretch: {} model(s), {} backend(s), {} peer(s), RAM budget {}",
         manager.cfg.models.len(),
         manager.cfg.backends.len(),
+        manager.cfg.peers.len(),
         gb(manager.ram_budget())
     );
+
+    manager.start_workers().await?;
 
     let reaper = manager.clone();
     tokio::spawn(async move {

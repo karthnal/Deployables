@@ -37,8 +37,44 @@ pub struct Config {
     pub ram: Ram,
     #[serde(default, rename = "backend")]
     pub backends: Vec<Backend>,
+    /// Other machines running gguf-stretch. Requests are sent to whichever machine suits best.
+    #[serde(default, rename = "peer")]
+    pub peers: Vec<Peer>,
     #[serde(default)]
     pub models: BTreeMap<String, Model>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Peer {
+    pub name: String,
+    /// For example "http://192.168.1.20:8080"
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RpcPosition {
+    #[default]
+    First,
+    Last,
+}
+
+/// A llama.cpp rpc-server whose cards join this backend, so one model can span them.
+/// It can be on another machine, or a different llama.cpp build on this one.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Worker {
+    /// host:port the rpc-server listens on.
+    pub address: String,
+    /// Set to have gguf-stretch start this rpc-server itself (same machine only).
+    pub server: Option<PathBuf>,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: HashMap<String, String>,
+    #[serde(default, rename = "device")]
+    pub devices: Vec<Device>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -72,6 +108,22 @@ pub struct Backend {
     pub env: HashMap<String, String>,
     #[serde(default, rename = "device")]
     pub devices: Vec<Device>,
+    #[serde(default, rename = "worker")]
+    pub workers: Vec<Worker>,
+    /// Whether llama-server lists the workers' cards before or after its own.
+    #[serde(default)]
+    pub rpc_position: RpcPosition,
+}
+
+impl Backend {
+    /// Every card this backend can place layers on, in llama-server's device order.
+    pub fn all_devices(&self) -> Vec<&Device> {
+        let remote = self.workers.iter().flat_map(|w| w.devices.iter());
+        match self.rpc_position {
+            RpcPosition::First => remote.chain(self.devices.iter()).collect(),
+            RpcPosition::Last => self.devices.iter().chain(remote).collect(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -174,8 +226,17 @@ impl Config {
             }
         }
 
-        if cfg.backends.is_empty() {
-            bail!("config needs at least one [[backend]] (a llama-server build to run models with)");
+        if cfg.backends.is_empty() && cfg.peers.is_empty() {
+            bail!("config needs at least one [[backend]] (a llama-server build) or one [[peer]] (another machine)");
+        }
+        for w in cfg.backends.iter().flat_map(|b| &b.workers) {
+            let port_ok = w.address.rsplit_once(':').is_some_and(|(h, p)| !h.is_empty() && p.parse::<u16>().is_ok());
+            if !port_ok {
+                bail!("worker address '{}' must look like host:port", w.address);
+            }
+        }
+        for p in &mut cfg.peers {
+            p.url = p.url.trim_end_matches('/').to_string();
         }
         let mut names = HashSet::new();
         for b in &cfg.backends {

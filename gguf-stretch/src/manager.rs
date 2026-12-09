@@ -27,6 +27,10 @@ pub struct Manager {
     loaded: Mutex<HashMap<String, Instance>>,
     /// One load at a time, so two loads never plan onto the same free memory.
     load_lock: tokio::sync::Mutex<()>,
+    /// rpc-servers this process started itself.
+    workers: Mutex<Vec<Child>>,
+    /// Which peer recently served a model, so follow-up requests skip the search.
+    pub sticky: Mutex<HashMap<String, (usize, Instant)>>,
     pub http: reqwest::Client,
 }
 
@@ -70,6 +74,8 @@ impl Manager {
             infos: Mutex::default(),
             loaded: Mutex::default(),
             load_lock: tokio::sync::Mutex::new(()),
+            workers: Mutex::default(),
+            sticky: Mutex::default(),
             http: reqwest::Client::new(),
         })
     }
@@ -111,8 +117,8 @@ impl Manager {
                 continue;
             }
             let slots: Vec<Slot> = backend
-                .devices
-                .iter()
+                .all_devices()
+                .into_iter()
                 .map(|d| Slot {
                     name: d.name.clone(),
                     free: (d.vram_mb.saturating_sub(d.reserve_mb) * MB)
@@ -212,6 +218,10 @@ impl Manager {
         if let Some(split) = plan.tensor_split() {
             cmd.args(["--tensor-split", &split]);
         }
+        if !backend.workers.is_empty() {
+            let addresses: Vec<&str> = backend.workers.iter().map(|w| w.address.as_str()).collect();
+            cmd.args(["--rpc", &addresses.join(",")]);
+        }
         if let Some(threads) = self.cfg.ram.threads {
             cmd.args(["--threads", &threads.to_string()]);
         }
@@ -264,6 +274,40 @@ impl Manager {
 
     pub fn unload_all(&self) {
         self.loaded.lock().unwrap().clear();
+        self.workers.lock().unwrap().clear();
+    }
+
+    /// Where the model would go if loaded right now, without unloading anything.
+    pub fn plan_now(&self, name: &str) -> Result<Option<Plan>> {
+        self.best_plan(name, &self.ledger())
+    }
+
+    /// Starts the rpc-servers that the config asks this machine to run.
+    pub async fn start_workers(&self) -> Result<()> {
+        std::fs::create_dir_all(&self.cfg.log_dir)?;
+        let mut started = Vec::new();
+        for backend in &self.cfg.backends {
+            for (n, w) in backend.workers.iter().enumerate() {
+                let Some(server) = &w.server else { continue };
+                let (host, port) = w.address.rsplit_once(':').unwrap();
+                let log_path = self.cfg.log_dir.join(format!("worker-{}-{n}.log", backend.name));
+                let log = std::fs::File::create(&log_path)?;
+                let mut cmd = Command::new(server);
+                cmd.args(["--host", host, "--port", port]).args(&w.args).envs(&w.env);
+                cmd.stdin(Stdio::null()).stdout(log.try_clone()?).stderr(log).kill_on_drop(true);
+                let child = cmd.spawn().with_context(|| format!("cannot start rpc worker {}", server.display()))?;
+                eprintln!("[worker {}] started on {} for backend '{}'", n, w.address, backend.name);
+                started.push((child, log_path));
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(if started.is_empty() { 0 } else { 1500 })).await;
+        for (child, log_path) in &mut started {
+            if let Some(status) = child.try_wait()? {
+                bail!("an rpc worker stopped right after starting ({status}). See {}", log_path.display());
+            }
+        }
+        self.workers.lock().unwrap().extend(started.into_iter().map(|(c, _)| c));
+        Ok(())
     }
 
     /// Unloads models nobody has used for `idle_minutes`.
@@ -290,7 +334,7 @@ impl Manager {
         let mut devices = Vec::new();
         let mut seen = std::collections::HashSet::new();
         for backend in &self.cfg.backends {
-            for d in &backend.devices {
+            for d in backend.all_devices() {
                 if seen.insert(&d.name) {
                     let used = ledger.devices.get(&d.name).copied().unwrap_or(0) / MB;
                     devices.push(json!({

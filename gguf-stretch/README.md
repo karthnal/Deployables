@@ -43,6 +43,7 @@ request picks the model. Also available:
 | `GET /status` | memory planned per card and in RAM, and what is loaded where |
 | `POST /admin/load/{model}` | load now instead of on first request |
 | `POST /admin/unload/{model}` | unload (refused while the model is answering) |
+| `GET /admin/plan/{model}` | how well this machine could place the model now (peers ask this) |
 
 Each model's `llama-server` output goes to `logs/<model>.log`.
 
@@ -63,14 +64,43 @@ The numbers are estimates: layer weights and KV cache are computed, and llama.cp
 scratch buffers are covered by `overhead_mb` per card (700 by default). If a load fails
 with out-of-memory in the log, raise `overhead_mb` or `reserve_mb` for that card.
 
+## Several machines
+
+There are two ways to use more than one machine, and they can be combined.
+
+**Peers: whole models on other machines.** Run `gguf-stretch` on each machine with its own
+config, and list the others under `[[peer]]` on the one your clients talk to. A request
+goes to the machine that already has the model loaded; otherwise each machine reports how
+well it could place the model right now and the best one loads it. `/v1/models` and
+`/status` cover the whole group. A peer that is switched off is skipped. Speed is the
+same as running on that machine directly. Keep `speed` values comparable across the
+configs, since they decide which machine wins.
+
+**Workers: one model across machines.** A `[[backend.worker]]` is a llama.cpp `rpc-server`
+whose cards are added to a backend, so a model larger than any one machine can span
+several. Every token crosses the network, so this is the slow option, and it needs the
+model file only on the machine running `llama-server`. `rpc-server` has no
+authentication: use it on a trusted network only.
+
+A card should be handed out by one `gguf-stretch` only. Do not list a machine's cards as
+workers on one machine and as local devices in that machine's own config.
+
+## Mixed generations in one rig
+
+A worker can also be a second llama.cpp build on the same machine (give it `server =` and
+it is started for you). That lets one model span, say, a CUDA card and an AMD card through
+a Vulkan `rpc-server`. The limit is the operating system, which loads one NVIDIA driver
+version: NVIDIA cards that need different driver generations cannot share one OS install.
+Put the odd generation in another machine, or in a virtual machine with the card passed
+through, and join it as a worker or a peer.
+
 ## Old cards
 
 A card can only be used through a llama.cpp build that still supports it. For a Tesla K80
 that means the 470-series NVIDIA driver and CUDA 11.4 at most, so build llama.cpp from
 source against CUDA 11.4 (an older llama.cpp release may be needed), or try a Vulkan build.
-Give that build its own `[[backend]]`. A model runs inside one backend, so one model
-cannot be split between cards that need different builds; different models can use
-different backends at the same time.
+Give that build its own `[[backend]]`. Different models can use different backends at the same time; to put one
+model on cards from two builds, add the second build as a worker (above).
 
 Models pulled with Ollama are GGUF files too: the large `sha256-...` blobs under its
 `models/blobs` folder can be used as a model `path`.
@@ -80,5 +110,6 @@ Models pulled with Ollama are GGUF files too: the large `sha256-...` blobs under
 - Text models only (anything `llama-server` runs).
 - Card memory comes from the config, not from live readings, so memory used by other
   programs is only covered by `reserve_mb`.
-- Tested against a stand-in for `llama-server` and a real GGUF header; not yet run on
-  real GPUs.
+- Tested against stand-ins for `llama-server` and `rpc-server` and a real GGUF header;
+  not yet run on real GPUs. The order in which llama.cpp lists worker cards is assumed
+  (workers first) and can be flipped with `rpc_position`.

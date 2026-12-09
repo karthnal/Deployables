@@ -31,10 +31,38 @@ name = "K80 half B"
 vram_mb = 11441
 speed = 3
 
+# A worker is a llama.cpp rpc-server whose cards join this backend, so ONE model can span
+# them. Use it for another machine, or for a card on this machine that needs a different
+# llama.cpp build. Slower than local cards, and rpc-server has no password: trusted LAN only.
+# [[backend.worker]]
+# address = "192.168.1.20:50052"          # started by hand on that machine:
+#                                         #   rpc-server --host 0.0.0.0 --port 50052
+# [[backend.worker.device]]
+# name = "GTX 970 in the old PC"
+# vram_mb = 4096
+# speed = 2
+#
+# [[backend.worker]]
+# address = "127.0.0.1:50053"             # same machine, other build:
+# server = "C:/llama/vulkan/rpc-server.exe"   # with "server" set, it is started for you
+# [[backend.worker.device]]
+# name = "RX 580"
+# vram_mb = 8192
+# speed = 4
+#
+# If the split looks wrong in the model's log, the workers' cards may be listed after the
+# local ones in your llama.cpp version: set rpc_position = "last" on the backend.
+
 # No device list = a build that runs on the CPU and system RAM only.
 [[backend]]
 name = "cpu"
 server = "C:/llama/cpu/llama-server.exe"
+
+# A peer is another machine running gguf-stretch with its own config and models. Requests
+# go to whichever machine already has the model loaded, or can give it the fastest memory.
+# [[peer]]
+# name = "old-pc"
+# url = "http://192.168.1.20:8080"       # that machine must set listen = "0.0.0.0:8080"
 
 # Optional per-model settings. Models found in models_dir need no entry.
 [models.qwen-coder]
