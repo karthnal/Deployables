@@ -1,0 +1,74 @@
+# Copy to stretch.toml and edit. Run "gguf-stretch devices" to see your RAM and NVIDIA cards,
+# and "gguf-stretch plan" to check where each model would land before starting anything.
+
+listen = "127.0.0.1:8080"
+models_dir = "D:/AI/gguf"      # every .gguf here becomes a model named after its file
+default_ctx = 4096
+idle_minutes = 30              # unload a model nobody used for this long; 0 = never
+on_pressure = "spill"          # "spill": keep everything loaded, new models take slower memory
+                               # "evict": unload idle models so the new one gets the fast memory
+load_timeout_secs = 1800       # big models read from a hard disk can take a long time
+
+[ram]
+reserve_mb = 4096              # RAM left alone for Windows and your other programs
+# total_mb = 65536             # only needed if the installed RAM is detected wrongly
+# threads = 8
+
+# A backend is one llama-server build plus the cards that build can use, listed in the
+# order llama-server itself lists them. Old cards need an old build, so they get their own.
+[[backend]]
+name = "k80"
+server = "C:/llama/cuda11.4/llama-server.exe"
+# args = ["--no-mmap"]         # extra llama-server flags for every model on this backend
+# env = { CUDA_VISIBLE_DEVICES = "0,1" }
+
+[[backend.device]]             # a Tesla K80 is two 12 GB GPUs on one board
+name = "K80 half A"
+vram_mb = 11441
+speed = 3                      # system RAM is 1; only the order matters
+[[backend.device]]
+name = "K80 half B"
+vram_mb = 11441
+speed = 3
+
+# A worker is a llama.cpp rpc-server whose cards join this backend, so ONE model can span
+# them. Use it for another machine, or for a card on this machine that needs a different
+# llama.cpp build. Slower than local cards, and rpc-server has no password: trusted LAN only.
+# [[backend.worker]]
+# address = "192.168.1.20:50052"          # started by hand on that machine:
+#                                         #   rpc-server --host 0.0.0.0 --port 50052
+# [[backend.worker.device]]
+# name = "GTX 970 in the old PC"
+# vram_mb = 4096
+# speed = 2
+#
+# [[backend.worker]]
+# address = "127.0.0.1:50053"             # same machine, other build:
+# server = "C:/llama/vulkan/rpc-server.exe"   # with "server" set, it is started for you
+# [[backend.worker.device]]
+# name = "RX 580"
+# vram_mb = 8192
+# speed = 4
+#
+# If the split looks wrong in the model's log, the workers' cards may be listed after the
+# local ones in your llama.cpp version: set rpc_position = "last" on the backend.
+
+# No device list = a build that runs on the CPU and system RAM only.
+[[backend]]
+name = "cpu"
+server = "C:/llama/cpu/llama-server.exe"
+
+# A peer is another machine running gguf-stretch with its own config and models. Requests
+# go to whichever machine already has the model loaded, or can give it the fastest memory.
+# [[peer]]
+# name = "old-pc"
+# url = "http://192.168.1.20:8080"       # that machine must set listen = "0.0.0.0:8080"
+
+# Optional per-model settings. Models found in models_dir need no entry.
+[models.qwen-coder]
+path = "D:/AI/gguf/qwen2.5-coder-32b-q4_k_m.gguf"
+ctx = 8192
+aliases = ["gpt-4o"]           # lets clients with a fixed model name reach it
+# backend = "k80"              # pin to one backend
+# max_gpu_layers = 20
+# args = ["--jinja"]
