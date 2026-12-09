@@ -69,12 +69,20 @@ with out-of-memory in the log, raise `overhead_mb` or `reserve_mb` for that card
 There are two ways to use more than one machine, and they can be combined.
 
 **Peers: whole models on other machines.** Run `gguf-stretch` on each machine with its own
-config, and list the others under `[[peer]]` on the one your clients talk to. A request
-goes to the machine that already has the model loaded; otherwise each machine reports how
-well it could place the model right now and the best one loads it. `/v1/models` and
-`/status` cover the whole group. A peer that is switched off is skipped. Speed is the
-same as running on that machine directly. Keep `speed` values comparable across the
-configs, since they decide which machine wins.
+config, and list the others under `[[peer]]` on the one your clients talk to (that one can
+be a node itself, or a pure coordinator that hosts nothing). `/v1/models` and `/status`
+cover the whole group.
+
+For each request the coordinator asks every machine, in parallel, how busy it is with that
+model and how well it could place it, then sends the request to the **least-loaded machine
+that already has the model**, only falling back to one that must load it first when the
+loaded machines are meaningfully busier (worth `LOAD_PENALTY` queued requests). This
+spreads a burst across a swarm of equal nodes instead of piling it onto whichever one
+loaded the model first; requests already sent but not yet reported are counted too, so a
+sudden flood still fans out. A machine that is switched off or mid-crash simply isn't a
+candidate, so the swarm keeps serving on the survivors with no configuration change. Speed
+is the same as running on that machine directly; keep `speed` values comparable across the
+configs, since they break ties.
 
 **Workers: one model across machines.** A `[[backend.worker]]` is a llama.cpp `rpc-server`
 whose cards are added to a backend, so a model larger than any one machine can span

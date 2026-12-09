@@ -2,7 +2,7 @@
 //! finds the best place to run that model (this machine or a peer), makes sure it is
 //! running there, and passes the request through.
 
-use crate::manager::{Lease, Manager};
+use crate::manager::{Lease, Manager, PeerGuard};
 use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::{DefaultBodyLimit, Path, Request, State};
@@ -14,13 +14,15 @@ use futures_util::StreamExt;
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 type App = Arc<Manager>;
 
 /// Marks a request that a peer already routed, so it is never bounced onward.
 const HOP: &str = "x-gguf-stretch-hop";
-const STICKY: Duration = Duration::from_secs(20);
+/// How many queued requests a node loading the model from scratch is "worth". A node that
+/// already has the model loaded is chosen over a cold one unless it is this much busier.
+const LOAD_PENALTY: f64 = 2.0;
 
 pub fn router(manager: App) -> Router {
     Router::new()
@@ -122,7 +124,13 @@ async fn offer(State(m): State<App>, Path(model): Path<String>) -> Response {
         return fail(StatusCode::NOT_FOUND, format!("unknown model '{model}' on this machine"));
     };
     let score = m.plan_now(&name).ok().flatten().map(|p| p.score);
-    Json(json!({ "model": name, "loaded": m.is_loaded(&name), "score": score })).into_response()
+    Json(json!({
+        "model": name,
+        "loaded": m.is_loaded(&name),
+        "busy": m.model_busy(&name),
+        "score": score,
+    }))
+    .into_response()
 }
 
 enum Route {
@@ -131,49 +139,77 @@ enum Route {
     Missing,
 }
 
-/// Picks where a request runs: wherever the model is already loaded, otherwise the
-/// machine that can give it the fastest memory right now.
+/// One machine's ability to serve a model right now.
+#[derive(Clone, Copy, Debug)]
+struct Candidate {
+    /// False for an unreachable peer, or one that cannot place the model at all.
+    servable: bool,
+    /// Already running the model, so no load wait.
+    loaded: bool,
+    /// Requests it is answering for this model (plus, for a peer, ones we have sent it
+    /// that it has not reported yet).
+    busy: f64,
+    /// Placement speed, for tie-breaks. Faster wins.
+    score: f64,
+}
+
+/// Lower is better: how loaded a machine is, with a penalty for having to load the model.
+fn cost(c: &Candidate) -> f64 {
+    c.busy + if c.loaded { 0.0 } else { LOAD_PENALTY }
+}
+
+/// Picks the least-loaded servable machine, breaking ties toward the faster one. This is
+/// what spreads a burst of requests across a swarm of equal nodes instead of piling them
+/// onto whichever one happened to load the model first.
+fn choose(cands: &[Candidate]) -> Option<usize> {
+    cands
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| c.servable)
+        .min_by(|(_, a), (_, b)| cost(a).total_cmp(&cost(b)).then(b.score.total_cmp(&a.score)))
+        .map(|(i, _)| i)
+}
+
+/// Decides where a request runs. Candidate 0 is this machine, the rest are peers in order.
 async fn route(m: &App, asked: &str, hop: bool) -> Route {
     let local = m.cfg.resolve(asked).map(str::to_string);
-    let here = |local: Option<String>| local.map(Route::Local).unwrap_or(Route::Missing);
+    // A hopped request stays here: a peer already chose this machine, so never bounce on.
     if hop || m.cfg.peers.is_empty() {
-        return here(local);
+        return local.map(Route::Local).unwrap_or(Route::Missing);
     }
-    if local.as_ref().is_some_and(|l| m.is_loaded(l)) {
-        return here(local);
-    }
-    let key = asked.to_ascii_lowercase();
-    if let Some((idx, when)) = m.sticky.lock().unwrap().get(&key).copied() {
-        if when.elapsed() < STICKY {
-            return Route::Peer(idx);
-        }
-    }
+
+    let mut cands = vec![match &local {
+        Some(name) => Candidate {
+            servable: true, // local can always load by evicting if it must
+            loaded: m.is_loaded(name),
+            busy: m.model_busy(name) as f64,
+            score: m.plan_now(name).ok().flatten().map_or(0.0, |p| p.score),
+        },
+        None => Candidate { servable: false, loaded: false, busy: 0.0, score: 0.0 },
+    }];
 
     let path = format!("/admin/plan/{}", encode(asked));
     let offers = join_all((0..m.cfg.peers.len()).map(|i| peer_get(m, i, &path))).await;
-    let to_peer = |idx: usize| {
-        m.sticky.lock().unwrap().insert(key.clone(), (idx, Instant::now()));
-        Route::Peer(idx)
-    };
-    if let Some(idx) = offers.iter().position(|o| o.as_ref().is_some_and(|o| o["loaded"] == true)) {
-        return to_peer(idx);
+    for (i, offer) in offers.iter().enumerate() {
+        cands.push(match offer {
+            Some(o) => {
+                let loaded = o["loaded"] == true;
+                let placeable = loaded || o["score"].is_f64();
+                Candidate {
+                    servable: placeable,
+                    loaded,
+                    busy: o["busy"].as_f64().unwrap_or(0.0) + m.peer_outstanding(i) as f64,
+                    score: o["score"].as_f64().unwrap_or(0.0),
+                }
+            }
+            None => Candidate { servable: false, loaded: false, busy: 0.0, score: 0.0 },
+        });
     }
-    let local_score = local.as_ref().and_then(|l| m.plan_now(l).ok().flatten()).map(|p| p.score);
-    let best_peer = offers
-        .iter()
-        .enumerate()
-        .filter_map(|(i, o)| Some((i, o.as_ref()?["score"].as_f64()?)))
-        .max_by(|a, b| a.1.total_cmp(&b.1));
-    match (local_score, best_peer) {
-        (Some(mine), Some((idx, theirs))) if theirs > mine => to_peer(idx),
-        (Some(_), _) => here(local),
-        (None, Some((idx, _))) => to_peer(idx),
-        // Nobody has free room: whoever knows the model unloads something for it.
-        (None, None) if local.is_some() => here(local),
-        (None, None) => match offers.iter().position(|o| o.is_some()) {
-            Some(idx) => to_peer(idx),
-            None => Route::Missing,
-        },
+
+    match choose(&cands) {
+        Some(0) => Route::Local(local.unwrap()),
+        Some(i) => Route::Peer(i - 1),
+        None => Route::Missing,
     }
 }
 
@@ -203,7 +239,7 @@ async fn forward(State(m): State<App>, req: Request) -> Response {
         Route::Local(name) => match m.acquire(&name).await {
             Ok(lease) => {
                 let base = format!("http://127.0.0.1:{}", lease.port);
-                pass(&m, parts, body, &base, Some(lease), false)
+                pass(&m, parts, body, &base, Keepalive::Local(lease), false)
                     .await
                     .unwrap_or_else(|e| fail(StatusCode::BAD_GATEWAY, format!("llama-server for '{name}' did not answer: {e}")))
             }
@@ -211,19 +247,26 @@ async fn forward(State(m): State<App>, req: Request) -> Response {
         },
         Route::Peer(idx) => {
             let peer = &m.cfg.peers[idx];
-            match pass(&m, parts, body, &peer.url, None, true).await {
+            let guard = m.peer_dispatch(idx);
+            match pass(&m, parts, body, &peer.url, Keepalive::Peer(guard), true).await {
                 Ok(resp) => resp,
-                Err(e) => {
-                    m.sticky.lock().unwrap().retain(|_, (i, _)| *i != idx);
-                    fail(StatusCode::BAD_GATEWAY, format!("peer '{}' did not answer: {e}", peer.name))
-                }
+                Err(e) => fail(StatusCode::BAD_GATEWAY, format!("peer '{}' did not answer: {e}", peer.name)),
             }
         }
     }
 }
 
+/// Kept alive as long as a request (and its streamed answer) is in flight, so the model
+/// or peer it went to stays counted as busy until the last byte is sent. The variants are
+/// held only for their `Drop`, never read, hence the allow.
+#[allow(dead_code)]
+enum Keepalive {
+    Local(Lease),
+    Peer(PeerGuard),
+}
+
 /// Sends the request on and streams the answer back.
-async fn pass(m: &App, parts: Parts, body: Bytes, base: &str, lease: Option<Lease>, mark_hop: bool) -> reqwest::Result<Response> {
+async fn pass(m: &App, parts: Parts, body: Bytes, base: &str, keep: Keepalive, mark_hop: bool) -> reqwest::Result<Response> {
     let path = parts.uri.path_and_query().map(|p| p.as_str()).unwrap_or("/");
     let mut headers = HeaderMap::new();
     for (k, v) in &parts.headers {
@@ -243,10 +286,53 @@ async fn pass(m: &App, parts: Parts, body: Bytes, base: &str, lease: Option<Leas
             response = response.header(k, v);
         }
     }
-    // The lease rides along with the stream, so the model counts as busy until the last token is sent.
+    // The keepalive rides along with the stream, so the destination counts as busy until
+    // the last token is sent.
     let stream = upstream.bytes_stream().map(move |chunk| {
-        let _busy = &lease;
+        let _busy = &keep;
         chunk
     });
     Ok(response.body(Body::from_stream(stream)).unwrap())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn c(servable: bool, loaded: bool, busy: f64, score: f64) -> Candidate {
+        Candidate { servable, loaded, busy, score }
+    }
+
+    #[test]
+    fn spreads_across_equal_idle_nodes() {
+        // Local is answering 2 requests; two peers are loaded and idle. Pick an idle peer.
+        let cands = [c(true, true, 2.0, 5.0), c(true, true, 0.0, 5.0), c(true, true, 0.0, 5.0)];
+        assert_eq!(choose(&cands), Some(1));
+    }
+
+    #[test]
+    fn least_busy_loaded_node_wins() {
+        let cands = [c(true, true, 3.0, 9.0), c(true, true, 1.0, 2.0), c(true, true, 2.0, 9.0)];
+        assert_eq!(choose(&cands), Some(1));
+    }
+
+    #[test]
+    fn prefers_a_loaded_node_over_a_cold_one_until_it_is_too_busy() {
+        // Loaded node with 1 in-flight (cost 1) beats a cold node (cost LOAD_PENALTY = 2).
+        assert_eq!(choose(&[c(true, true, 1.0, 5.0), c(true, false, 0.0, 9.0)]), Some(0));
+        // Loaded node now at 3 in-flight (cost 3) loses to the cold node (cost 2).
+        assert_eq!(choose(&[c(true, true, 3.0, 5.0), c(true, false, 0.0, 9.0)]), Some(1));
+    }
+
+    #[test]
+    fn faster_node_breaks_a_tie() {
+        let cands = [c(true, true, 1.0, 3.0), c(true, true, 1.0, 10.0)];
+        assert_eq!(choose(&cands), Some(1));
+    }
+
+    #[test]
+    fn skips_unreachable_and_reports_none_when_nobody_can_serve() {
+        assert_eq!(choose(&[c(false, false, 0.0, 0.0), c(true, false, 0.0, 1.0)]), Some(1));
+        assert_eq!(choose(&[c(false, false, 0.0, 0.0), c(false, false, 0.0, 0.0)]), None);
+    }
 }
