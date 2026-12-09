@@ -97,9 +97,13 @@ through, and join it as a worker or a peer.
 ## Old cards
 
 A card can only be used through a llama.cpp build that still supports it. For a Tesla K80
-that means the 470-series NVIDIA driver and CUDA 11.4 at most, so build llama.cpp from
-source against CUDA 11.4 (an older llama.cpp release may be needed), or try a Vulkan build.
-Give that build its own `[[backend]]`. Different models can use different backends at the same time; to put one
+that means the 470-series NVIDIA driver and CUDA 11.4 at most, so try, in this order:
+
+1. A Vulkan build of llama.cpp. There is no CUDA version to match, so it is the quickest test.
+2. llama.cpp built from source against CUDA 11.4. Likely faster if it works, but current
+   llama.cpp may no longer compile against it, in which case use an older release.
+
+Neither has been tested on a K80 yet. Give the build that works its own `[[backend]]`. Different models can use different backends at the same time; to put one
 model on cards from two builds, add the second build as a worker (above).
 
 Models pulled with Ollama are GGUF files too: the large `sha256-...` blobs under its
