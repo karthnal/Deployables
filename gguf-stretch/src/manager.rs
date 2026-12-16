@@ -29,8 +29,10 @@ pub struct Manager {
     load_lock: tokio::sync::Mutex<()>,
     /// rpc-servers this process started itself.
     workers: Mutex<Vec<Child>>,
-    /// Which peer recently served a model, so follow-up requests skip the search.
-    pub sticky: Mutex<HashMap<String, (usize, Instant)>>,
+    /// Requests this node has sent to each peer and not yet finished. Added to the
+    /// peer's own reported busy count so a burst of requests does not all pick the
+    /// same idle peer before any of them show up in its next report.
+    peer_outstanding: Mutex<Vec<u32>>,
     pub http: reqwest::Client,
 }
 
@@ -46,6 +48,21 @@ impl Drop for Lease {
         if let Some(inst) = self.manager.loaded.lock().unwrap().get_mut(&self.name) {
             inst.in_flight = inst.in_flight.saturating_sub(1);
             inst.last_used = Instant::now();
+        }
+    }
+}
+
+/// Counts one request this node has sent to a peer. Dropped when the request (and its
+/// streamed answer) finishes, so the peer's effective load drops back.
+pub struct PeerGuard {
+    manager: Arc<Manager>,
+    idx: usize,
+}
+
+impl Drop for PeerGuard {
+    fn drop(&mut self) {
+        if let Some(n) = self.manager.peer_outstanding.lock().unwrap().get_mut(self.idx) {
+            *n = n.saturating_sub(1);
         }
     }
 }
@@ -75,9 +92,29 @@ impl Manager {
             loaded: Mutex::default(),
             load_lock: tokio::sync::Mutex::new(()),
             workers: Mutex::default(),
-            sticky: Mutex::default(),
+            peer_outstanding: Mutex::default(),
             http: reqwest::Client::new(),
         })
+    }
+
+    /// How many requests this machine is answering for a model right now.
+    pub fn model_busy(&self, name: &str) -> u32 {
+        self.loaded.lock().unwrap().get(name).map(|i| i.in_flight as u32).unwrap_or(0)
+    }
+
+    /// Records that a request is being sent to peer `idx`, until the returned guard drops.
+    pub fn peer_dispatch(self: &Arc<Self>, idx: usize) -> PeerGuard {
+        let mut out = self.peer_outstanding.lock().unwrap();
+        if out.len() <= idx {
+            out.resize(idx + 1, 0);
+        }
+        out[idx] += 1;
+        PeerGuard { manager: self.clone(), idx }
+    }
+
+    /// Requests this node has in flight to peer `idx` but that the peer has not reported yet.
+    pub fn peer_outstanding(&self, idx: usize) -> u32 {
+        self.peer_outstanding.lock().unwrap().get(idx).copied().unwrap_or(0)
     }
 
     pub fn info(&self, name: &str) -> Result<Arc<ModelInfo>> {
