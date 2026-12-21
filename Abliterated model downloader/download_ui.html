@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Model downloader</title>
+<style>
+  :root {
+    --bg: #111317; --panel: #1a1d23; --panel2: #22262e; --line: #2e333d; --text: #e6e8ec;
+    --muted: #9aa1ad; --accent: #5b9dff; --good: #3fb27f; --warn: #e0a640; --bad: #e5604d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+         background: var(--bg); color: var(--text); }
+  header { display: flex; align-items: center; gap: 16px; padding: 12px 20px;
+           border-bottom: 1px solid var(--line); background: var(--panel); position: sticky; top: 0; z-index: 5; }
+  header h1 { font-size: 16px; margin: 0; white-space: nowrap; }
+  .overall { flex: 1; display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .overall .bar { flex: 1; max-width: 420px; }
+  .overall .txt { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  nav { display: flex; gap: 4px; padding: 0 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
+  nav button { background: none; border: 0; color: var(--muted); padding: 10px 14px; cursor: pointer;
+               border-bottom: 2px solid transparent; font: inherit; }
+  nav button.on { color: var(--text); border-bottom-color: var(--accent); }
+  nav .count { background: var(--panel2); border-radius: 10px; padding: 0 7px; margin-left: 4px; font-size: 12px; }
+  main { padding: 16px 20px 40px; max-width: 1300px; margin: 0 auto; }
+  section { display: none; } section.on { display: block; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .grow { flex: 1; min-width: 200px; }
+  label.lbl { color: var(--muted); font-size: 12px; display: block; margin-bottom: 4px; }
+  input[type=text], input[type=password], select {
+    background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+    padding: 7px 9px; font: inherit; width: 100%; }
+  input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
+  button.btn { background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+               padding: 7px 12px; cursor: pointer; font: inherit; white-space: nowrap; }
+  button.btn:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.danger:hover { border-color: var(--bad); color: var(--bad); }
+  button.small { padding: 3px 8px; font-size: 12px; }
+  button:disabled { opacity: .45; cursor: default; }
+  .muted { color: var(--muted); } .good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  .bar { height: 8px; background: var(--panel2); border-radius: 4px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); width: 0; transition: width .4s; }
+  .bar.good > i { background: var(--good); } .bar.bad > i { background: var(--bad); } .bar.warn > i { background: var(--warn); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; position: sticky; top: 0; background: var(--panel); cursor: pointer; user-select: none; }
+  tr.fam td { background: var(--panel2); font-weight: 600; cursor: pointer; }
+  tr.sel td { background: #1d2a3f; }
+  td.num, th.num { text-align: right; white-space: nowrap; }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: var(--panel2);
+         color: var(--muted); margin-left: 6px; }
+  .tag.good { color: var(--good); } .tag.warn { color: var(--warn); } .tag.bad { color: var(--bad); } .tag.acc { color: var(--accent); }
+  .scroll { max-height: calc(100vh - 330px); overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+  .job { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; background: var(--panel); }
+  .job .head { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .job .title { font-weight: 600; } .job .sub { font-size: 12px; }
+  .job .files { margin-top: 8px; display: none; } .job.open .files { display: block; }
+  .file { display: grid; grid-template-columns: 1fr 120px 160px; gap: 10px; align-items: center; padding: 3px 0; font-size: 12px; }
+  .log { max-height: 60vh; overflow: auto; white-space: pre-wrap; background: var(--panel2); padding: 10px; border-radius: 8px; }
+  .stick { position: sticky; bottom: 0; background: var(--panel); border-top: 1px solid var(--line); padding: 10px 0 0; margin-top: 10px; }
+  dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; width: min(640px, 92vw); padding: 16px; }
+  dialog::backdrop { background: rgba(0,0,0,.6); }
+  .dirs { max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; margin: 10px 0; }
+  .dirs div { padding: 6px 10px; cursor: pointer; border-bottom: 1px solid var(--line); }
+  .dirs div:hover { background: var(--panel2); }
+  .toast { position: fixed; right: 20px; bottom: 20px; background: var(--panel2); border: 1px solid var(--line);
+           padding: 10px 14px; border-radius: 8px; display: none; max-width: 420px; z-index: 20; }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Model downloader</h1>
+  <div class="overall"><div class="bar" id="ovBar"><i></i></div><div class="txt" id="ovTxt">Idle</div></div>
+  <button class="btn small" id="pauseAll">Pause all</button>
+</header>
+<nav>
+  <button data-tab="catalog" class="on">Catalog</button>
+  <button data-tab="downloads">Downloads<span class="count" id="jobCount">0</span></button>
+  <button data-tab="discover">Find new models</button>
+  <button data-tab="log">Log</button>
+</nav>
+<main>
+  <!-- Settings live above every tab: where files go matters everywhere -->
+  <div class="card">
+    <div class="row">
+      <div class="grow">
+        <label class="lbl">Save to</label>
+        <div class="row" style="flex-wrap:nowrap">
+          <input type="text" id="dest" list="recentList" spellcheck="false">
+          <datalist id="recentList"></datalist>
+          <button class="btn" id="browseBtn">Browse…</button>
+          <button class="btn" id="openDest" title="Open in file manager">Open</button>
+        </div>
+        <div class="hint" id="diskTxt"></div>
+      </div>
+      <div style="width:150px">
+        <label class="lbl">Quantization</label>
+        <select id="quant">
+          <option value="">Default (≈4-bit)</option>
+          <option>IQ3_M</option><option>IQ4_XS</option><option>Q4_K_S</option><option>Q4_K_M</option>
+          <option>Q5_K_M</option><option>Q6_K</option><option>Q8_0</option>
+        </select>
+      </div>
+      <div style="width:220px">
+        <label class="lbl">Hugging Face token <span id="tokState" class="muted"></span></label>
+        <input type="password" id="token" placeholder="only for gated models" autocomplete="off">
+      </div>
+      <div>
+        <label class="lbl">&nbsp;</label>
+        <label><input type="checkbox" id="full"> Whole repository</label><br>
+        <label><input type="checkbox" id="notify"> Notify when done</label>
+      </div>
+    </div>
+  </div>
+
+  <section id="tab-catalog" class="on">
+    <div class="card">
+      <div class="row" style="margin-bottom:10px">
+        <input type="text" id="search" placeholder="Search name, repo or family…" class="grow" style="width:auto">
+        <select id="famFilter" style="width:170px"></select>
+        <select id="sizeFilter" style="width:160px">
+          <option value="">Any size</option><option value="8">Up to 8 GB</option><option value="16">Up to 16 GB</option>
+          <option value="24">Up to 24 GB</option><option value="48">Up to 48 GB</option><option value="100">Up to 100 GB</option>
+        </select>
+        <label><input type="checkbox" id="hideHave"> Hide downloaded</label>
+      </div>
+      <div class="scroll">
+        <table>
+          <thead><tr>
+            <th style="width:30px"><input type="checkbox" id="selAll" title="Select all shown"></th>
+            <th data-sort="label">Model</th><th data-sort="family">Family</th>
+            <th data-sort="size_gb" class="num">Size</th><th>Status</th>
+          </tr></thead>
+          <tbody id="catBody"></tbody>
+        </table>
+      </div>
+      <div class="stick row">
+        <div class="grow" id="selTxt">Nothing selected</div>
+        <button class="btn" id="clearSel">Clear</button>
+        <button class="btn primary" id="queueBtn" disabled>Download selected</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-downloads">
+    <div class="row" style="margin-bottom:10px">
+      <div class="grow muted" id="dlSummary"></div>
+      <button class="btn" id="clearDone">Clear finished</button>
+    </div>
+    <div id="jobList"></div>
+    <div class="muted" id="noJobs">Nothing queued. Pick models on the Catalog tab.</div>
+  </section>
+
+  <section id="tab-discover">
+    <div class="card">
+      <div class="row">
+        <input type="text" id="dq" placeholder="Search Hugging Face, e.g. abliterated qwen" class="grow" style="width:auto">
+        <select id="dsort" style="width:170px">
+          <option value="lastModified">Newest updated</option><option value="createdAt">Newest created</option>
+          <option value="downloads">Most downloaded</option><option value="likes">Most liked</option>
+        </select>
+        <label><input type="checkbox" id="dgguf" checked> GGUF only</label>
+        <label><input type="checkbox" id="dhide" checked> Hide ones I have</label>
+        <button class="btn primary" id="dgo">Search</button>
+      </div>
+      <div class="row" id="terms" style="margin-top:8px"></div>
+      <div class="hint">Results come straight from Hugging Face and nobody has checked them. Look at a model's page before you add it.
+        Added models go into <span class="mono">custom-models.json</span> and show in the catalog under “Custom”.</div>
+    </div>
+    <div class="card"><div class="scroll"><table>
+      <thead><tr><th>Repository</th><th class="num">Downloads</th><th class="num">Likes</th><th>Updated</th><th></th></tr></thead>
+      <tbody id="dBody"><tr><td colspan="5" class="muted">Search to see models.</td></tr></tbody>
+    </table></div></div>
+  </section>
+
+  <section id="tab-log">
+    <div class="card"><div class="log mono" id="logBox"></div></div>
+  </section>
+</main>
+
+<dialog id="browseDlg">
+  <div class="row"><strong class="grow">Choose a folder</strong><select id="roots" style="width:160px"></select></div>
+  <div class="mono" id="bPath" style="margin-top:8px;word-break:break-all"></div>
+  <div class="hint" id="bDisk"></div>
+  <div class="dirs" id="bDirs"></div>
+  <div class="row">
+    <input type="text" id="newDir" placeholder="New folder name" class="grow" style="width:auto">
+    <button class="btn" id="mkDir">Create</button>
+  </div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px">
+    <button class="btn" id="bCancel">Cancel</button><button class="btn primary" id="bUse">Use this folder</button>
+  </div>
+</dialog>
+
+<dialog id="addDlg">
+  <strong id="addRepo" class="mono"></strong>
+  <div id="addBody" style="margin-top:10px">Loading…</div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px">
+    <button class="btn" id="aCancel">Cancel</button><button class="btn primary" id="aAdd" disabled>Add to catalog</button>
+  </div>
+</dialog>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const KEY = "__KEY__";
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const human = n => { if (n == null) return "?"; const u = ["B","KB","MB","GB","TB"]; let i = 0;
+  while (Math.abs(n) >= 1000 && i < u.length - 1) { n /= 1000; i++; } return n.toFixed(i ? 1 : 0) + " " + u[i]; };
+const dur = s => { if (s == null || !isFinite(s)) return "--"; s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
+  return h ? `${h}h ${m}m` : m ? `${m}m ${x}s` : `${x}s`; };
+
+async function api(path, body) {
+  const opts = { headers: { "X-Key": KEY } };
+  if (body !== undefined) { opts.method = "POST"; opts.body = JSON.stringify(body); opts.headers["Content-Type"] = "application/json"; }
+  const r = await fetch(path, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.style.display = "block";
+  t.style.borderColor = bad ? "var(--bad)" : "var(--line)"; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = "none", 4500); }
+
+let S = null, selected = new Set(), collapsed = new Set(), sortKey = null, sortDir = 1, openJobs = new Set(), notified = new Set();
+
+// ── Tabs ──
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach(x => x.classList.toggle("on", x === b));
+  document.querySelectorAll("section").forEach(s => s.classList.toggle("on", s.id === "tab-" + b.dataset.tab));
+});
+
+// ── Settings ──
+function saveSettings(extra) { return api("/api/settings", extra).then(refresh).catch(e => toast(e.message, true)); }
+$("#dest").onchange = () => saveSettings({ dest: $("#dest").value });
+$("#quant").onchange = () => saveSettings({ quant: $("#quant").value });
+$("#full").onchange = () => saveSettings({ full: $("#full").checked });
+$("#notify").onchange = () => { saveSettings({ notify: $("#notify").checked });
+  if ($("#notify").checked && "Notification" in window && Notification.permission === "default") Notification.requestPermission(); };
+$("#token").onchange = () => { saveSettings({ token: $("#token").value }); $("#token").value = ""; toast("Token kept in memory until the program closes"); };
+$("#openDest").onclick = () => api("/api/open", { path: S.settings.dest }).catch(e => toast(e.message, true));
+
+// ── Folder browser ──
+let bCur = "";
+async function bLoad(p) {
+  try { const d = await api("/api/browse?path=" + encodeURIComponent(p));
+    bCur = d.path; $("#bPath").textContent = d.path;
+    $("#bDisk").textContent = d.disk.free != null ? `${human(d.disk.free)} free of ${human(d.disk.total)}` : "";
+    $("#roots").innerHTML = d.roots.map(r => `<option ${r === "" ? "" : ""}>${esc(r)}</option>`).join("");
+    $("#roots").value = d.roots.find(r => d.path.startsWith(r)) || d.roots[0] || "";
+    const rows = (d.parent ? [`<div data-p="${esc(d.parent)}">⬑ ..</div>`] : [])
+      .concat(d.dirs.map(n => `<div data-n="${esc(n)}">📁 ${esc(n)}</div>`));
+    $("#bDirs").innerHTML = rows.join("") || '<div class="muted">No folders here</div>';
+    $("#bDirs").querySelectorAll("div[data-p]").forEach(x => x.onclick = () => bLoad(x.dataset.p));
+    $("#bDirs").querySelectorAll("div[data-n]").forEach(x => x.onclick = () => bLoad(d.path.replace(/[\\/]$/, "") + (d.path.includes("\\") ? "\\" : "/") + x.dataset.n));
+  } catch (e) { toast(e.message, true); }
+}
+$("#browseBtn").onclick = () => { $("#browseDlg").showModal(); bLoad($("#dest").value); };
+$("#roots").onchange = () => bLoad($("#roots").value);
+$("#bCancel").onclick = () => $("#browseDlg").close();
+$("#bUse").onclick = () => { $("#browseDlg").close(); $("#dest").value = bCur; saveSettings({ dest: bCur }); };
+$("#mkDir").onclick = async () => { const n = $("#newDir").value.trim(); if (!n) return;
+  try { const r = await api("/api/mkdir", { parent: bCur, name: n }); $("#newDir").value = ""; bLoad(r.path); } catch (e) { toast(e.message, true); } };
+
+// ── Catalog ──
+function visibleRows() {
+  const q = $("#search").value.toLowerCase(), fam = $("#famFilter").value, max = parseFloat($("#sizeFilter").value) || Infinity;
+  let rows = S.catalog.filter(r => (!fam || r.family === fam) && r.size_gb <= max && !($("#hideHave").checked && r.disk === "done")
+    && (!q || (r.label + " " + r.repo + " " + r.family).toLowerCase().includes(q)));
+  if (sortKey) rows = rows.slice().sort((a, b) => (a[sortKey] > b[sortKey] ? 1 : a[sortKey] < b[sortKey] ? -1 : 0) * sortDir);
+  return rows;
+}
+function statusCell(r) {
+  if (r.job === "downloading" || r.job === "planning") return '<span class="tag acc">downloading</span>';
+  if (r.job === "queued") return '<span class="tag acc">queued</span>';
+  if (r.job === "paused") return '<span class="tag warn">paused</span>';
+  if (r.disk === "done") return '<span class="tag good">on disk</span>';
+  if (r.disk === "partial") return '<span class="tag warn">partial</span>';
+  return "";
+}
+function renderCatalog() {
+  const fams = [...new Set(S.catalog.map(r => r.family))];
+  const fv = $("#famFilter").value;
+  $("#famFilter").innerHTML = '<option value="">All families</option>' + fams.map(f => `<option ${f === fv ? "selected" : ""}>${esc(f)}</option>`).join("");
+  const rows = visibleRows(); let html = "", fam = null;
+  for (const r of rows) {
+    if (!sortKey && r.family !== fam) { fam = r.family;
+      const members = rows.filter(x => x.family === fam), n = members.filter(x => selected.has(x.index)).length;
+      html += `<tr class="fam" data-fam="${esc(fam)}"><td><input type="checkbox" data-famsel="${esc(fam)}" ${n && n === members.length ? "checked" : ""}></td>
+        <td colspan="4">${collapsed.has(fam) ? "▸" : "▾"} ${esc(fam)} <span class="muted">(${members.length}, ~${Math.round(members.reduce((s, x) => s + x.size_gb, 0))} GB)</span></td></tr>`; }
+    if (!sortKey && collapsed.has(r.family)) continue;
+    html += `<tr class="${selected.has(r.index) ? "sel" : ""}" data-i="${r.index}">
+      <td><input type="checkbox" data-sel="${r.index}" ${selected.has(r.index) ? "checked" : ""}></td>
+      <td>${esc(r.label)}${r.gated ? '<span class="tag warn" title="Needs a Hugging Face token and accepted terms">gated</span>' : ""}${r.whole_repo ? '<span class="tag" title="Downloads every file in the repository">whole repo</span>' : ""}
+        <div class="muted mono">${esc(r.repo)}</div></td>
+      <td>${esc(r.family)}${r.family === "Custom" ? ` <button class="btn small danger" data-rm="${esc(r.repo)}">remove</button>` : ""}</td>
+      <td class="num">${r.size_gb.toFixed(1)} GB</td><td>${statusCell(r)}</td></tr>`;
+  }
+  $("#catBody").innerHTML = html || '<tr><td colspan="5" class="muted">No models match.</td></tr>';
+  $("#catBody").querySelectorAll("input[data-sel]").forEach(c => c.onchange = () => { const i = +c.dataset.sel;
+    c.checked ? selected.add(i) : selected.delete(i); renderCatalog(); });
+  $("#catBody").querySelectorAll("input[data-famsel]").forEach(c => { c.onclick = e => e.stopPropagation();
+    c.onchange = () => { rows.filter(x => x.family === c.dataset.famsel).forEach(x => c.checked ? selected.add(x.index) : selected.delete(x.index)); renderCatalog(); }; });
+  $("#catBody").querySelectorAll("tr.fam").forEach(t => t.onclick = () => { const f = t.dataset.fam;
+    collapsed.has(f) ? collapsed.delete(f) : collapsed.add(f); renderCatalog(); });
+  $("#catBody").querySelectorAll("button[data-rm]").forEach(b => b.onclick = async () => {
+    if (!confirm("Remove " + b.dataset.rm + " from your custom list? Downloaded files are kept.")) return;
+    await api("/api/custom/remove", { repo: b.dataset.rm }); selected.clear(); refresh(); });
+  const sel = S.catalog.filter(r => selected.has(r.index)), gb = sel.reduce((s, r) => s + r.size_gb, 0);
+  const free = S.disk.free;
+  $("#selTxt").innerHTML = sel.length ? `${sel.length} selected, about <b>${gb.toFixed(1)} GB</b>` +
+    (free != null ? (gb * 1e9 > free ? ` <span class="bad">— more than the ${human(free)} free</span>` : ` <span class="muted">(${human(free)} free)</span>`) : "") : "Nothing selected";
+  $("#queueBtn").disabled = !sel.length;
+  $("#selAll").checked = rows.length && rows.every(r => selected.has(r.index));
+}
+["#search", "#famFilter", "#sizeFilter", "#hideHave"].forEach(s => $(s).addEventListener("input", renderCatalog));
+$("#selAll").onchange = () => { visibleRows().forEach(r => $("#selAll").checked ? selected.add(r.index) : selected.delete(r.index)); renderCatalog(); };
+$("#clearSel").onclick = () => { selected.clear(); renderCatalog(); };
+document.querySelectorAll("th[data-sort]").forEach(th => th.onclick = () => {
+  const k = th.dataset.sort; if (sortKey === k) { sortDir = -sortDir; if (sortDir === 1) sortKey = null; } else { sortKey = k; sortDir = 1; }
+  renderCatalog(); });
+$("#queueBtn").onclick = async () => {
+  try { const r = await api("/api/queue", { indexes: [...selected] });
+    toast(`${r.added} model(s) queued` + (r.added < selected.size ? " (some were already queued)" : "")); selected.clear();
+    document.querySelector('nav button[data-tab="downloads"]').click(); refresh(); } catch (e) { toast(e.message, true); } };
+
+// ── Downloads ──
+const STATUS = { queued: ["Queued", "acc"], planning: ["Looking up files", "acc"], downloading: ["Downloading", "acc"],
+  paused: ["Paused", "warn"], cancelled: ["Cancelled", ""], error: ["Problem", "bad"], done: ["Done", "good"] };
+function jobButtons(j) {
+  const b = (a, t, cls = "") => `<button class="btn small ${cls}" data-job="${j.id}" data-act="${a}">${t}</button>`;
+  const out = [];
+  if (["queued", "planning", "downloading"].includes(j.status)) out.push(b("pause", "Pause"), b("cancel", "Cancel", "danger"));
+  if (j.status === "paused") out.push(b("resume", "Resume", "primary"), b("cancel", "Cancel", "danger"));
+  if (j.status === "error") out.push(b("retry", "Retry", "primary"));
+  if (["cancelled", "error", "paused"].includes(j.status) && j.files.some(f => f.done && f.status !== "done")) out.push(b("delete-partial", "Delete partial files", "danger"));
+  if (!["planning", "downloading"].includes(j.status)) out.push(b("remove", "Remove from list"));
+  if (j.status === "done" || j.files.some(f => f.status === "done")) out.push(`<button class="btn small" data-openjob="${esc(j.repo)}">Open folder</button>`);
+  return out.join(" ");
+}
+function renderJobs() {
+  const list = $("#jobList"), jobs = S.jobs;
+  $("#noJobs").style.display = jobs.length ? "none" : "block";
+  $("#jobCount").textContent = jobs.filter(j => !["done", "cancelled"].includes(j.status)).length;
+  list.innerHTML = jobs.map(j => {
+    const pct = j.bytes_total ? j.bytes_done / j.bytes_total * 100 : 0, [st, cls] = STATUS[j.status] || [j.status, ""];
+    const barCls = j.status === "done" ? "good" : j.status === "error" ? "bad" : j.status === "paused" ? "warn" : "";
+    const files = j.files.map(f => { const p = f.size ? f.done / f.size * 100 : (f.status === "done" ? 100 : 0);
+      return `<div class="file"><div class="mono" style="word-break:break-all">${esc(f.name)}</div>
+        <div class="bar ${f.status === "done" ? "good" : f.status === "error" ? "bad" : ""}"><i style="width:${p.toFixed(1)}%"></i></div>
+        <div class="muted">${human(f.done)} / ${human(f.size)} <span class="${f.status === "error" ? "bad" : ""}">${esc(f.status)}</span></div></div>`; }).join("");
+    return `<div class="job ${openJobs.has(j.id) ? "open" : ""}" data-id="${j.id}">
+      <div class="head"><div class="grow"><span class="title">${esc(j.label)}</span> <span class="tag ${cls}">${st}</span>
+        <div class="sub muted mono">${esc(j.repo)} → ${esc(j.dest)}</div></div>${jobButtons(j)}</div>
+      <div class="bar ${barCls}" style="margin-top:8px"><i style="width:${pct.toFixed(1)}%"></i></div>
+      <div class="row sub muted" style="margin-top:4px">
+        <span>${pct.toFixed(1)}% · ${human(j.bytes_done)} of ${human(j.bytes_total)}</span>
+        ${j.status === "downloading" ? `<span>${human(j.speed)}/s</span><span>${dur(j.eta)} left</span>` : ""}
+        ${j.current_file ? `<span class="mono">${esc(j.current_file)}</span>` : ""}
+        ${j.files.length ? `<a href="#" data-toggle="${j.id}">${openJobs.has(j.id) ? "Hide" : "Show"} ${j.files.length} file(s)</a>` : ""}
+      </div>
+      ${j.note ? `<div class="sub warn">${esc(j.note)}</div>` : ""}
+      ${j.errors.map(e => `<div class="sub bad">${esc(e)}</div>`).join("")}
+      <div class="files">${files}</div></div>`;
+  }).join("");
+  list.querySelectorAll("button[data-act]").forEach(b => b.onclick = () =>
+    api("/api/job", { id: +b.dataset.job, action: b.dataset.act }).then(refresh).catch(e => toast(e.message, true)));
+  list.querySelectorAll("a[data-toggle]").forEach(a => a.onclick = e => { e.preventDefault(); const id = +a.dataset.toggle;
+    openJobs.has(id) ? openJobs.delete(id) : openJobs.add(id); renderJobs(); });
+  list.querySelectorAll("button[data-openjob]").forEach(b => b.onclick = () => {
+    const sep = S.settings.dest.includes("\\") ? "\\" : "/";
+    api("/api/open", { path: S.settings.dest.replace(/[\\/]$/, "") + sep + b.dataset.openjob.replace("/", "__") }).catch(e => toast(e.message, true)); });
+
+  const active = jobs.filter(j => ["queued", "planning", "downloading", "paused"].includes(j.status));
+  const tot = active.reduce((s, j) => s + (j.bytes_total || 0), 0), done = active.reduce((s, j) => s + (j.bytes_done || 0), 0);
+  const speed = jobs.reduce((s, j) => s + (j.status === "downloading" ? j.speed : 0), 0);
+  const queuedUnknown = active.filter(j => !j.bytes_total).length;
+  const pct = tot ? done / tot * 100 : 0;
+  $("#ovBar").firstElementChild.style.width = pct.toFixed(1) + "%";
+  const running = jobs.find(j => j.status === "downloading");
+  $("#ovTxt").textContent = active.length
+    ? `${active.length} model(s) · ${pct.toFixed(1)}% of ${human(tot)}${queuedUnknown ? " (+" + queuedUnknown + " not sized yet)" : ""} · ${human(speed)}/s` + (speed ? ` · ${dur((tot - done) / speed)} left` : "") + (running ? ` · ${running.label}` : "")
+    : "Idle";
+  document.title = active.length && tot ? `${pct.toFixed(0)}% · Model downloader` : "Model downloader";
+  $("#dlSummary").textContent = `${jobs.filter(j => j.status === "done").length} done, ${active.length} active, ${jobs.filter(j => j.status === "error").length} with problems`;
+  if (S.settings.notify && "Notification" in window && Notification.permission === "granted")
+    for (const j of jobs) if (["done", "error"].includes(j.status) && !notified.has(j.id)) {
+      notified.add(j.id); if (renderJobs.ready) new Notification(j.status === "done" ? "Download finished" : "Download problem", { body: j.label }); }
+  for (const j of jobs) if (["done", "error"].includes(j.status)) notified.add(j.id);
+  renderJobs.ready = true;
+}
+$("#clearDone").onclick = () => api("/api/clear", {}).then(refresh);
+$("#pauseAll").onclick = () => api("/api/pause-all", {}).then(refresh);
+
+// ── Discover ──
+async function discover(q) {
+  if (q !== undefined) $("#dq").value = q;
+  $("#dBody").innerHTML = '<tr><td colspan="5" class="muted">Searching Hugging Face…</td></tr>';
+  try {
+    const rows = await api(`/api/discover?q=${encodeURIComponent($("#dq").value)}&sort=${$("#dsort").value}&gguf=${$("#dgguf").checked ? 1 : 0}`);
+    const shown = rows.filter(r => !($("#dhide").checked && r.known));
+    $("#dBody").innerHTML = shown.map(r => `<tr><td><a class="mono" href="https://huggingface.co/${esc(r.repo)}" target="_blank" rel="noopener noreferrer">${esc(r.repo)}</a>
+        ${r.gated ? '<span class="tag warn">gated</span>' : ""}${r.known ? '<span class="tag good">in catalog</span>' : ""}</td>
+      <td class="num">${(r.downloads || 0).toLocaleString()}</td><td class="num">${r.likes || 0}</td><td>${esc(r.updated)}</td>
+      <td>${r.known ? "" : `<button class="btn small" data-add="${esc(r.repo)}">Add…</button>`}</td></tr>`).join("")
+      || '<tr><td colspan="5" class="muted">Nothing new found.</td></tr>';
+    $("#dBody").querySelectorAll("button[data-add]").forEach(b => b.onclick = () => openAdd(b.dataset.add));
+  } catch (e) { $("#dBody").innerHTML = `<tr><td colspan="5" class="bad">${esc(e.message)}</td></tr>`; }
+}
+$("#dgo").onclick = () => discover(); $("#dq").onkeydown = e => { if (e.key === "Enter") discover(); };
+$("#dhide").onchange = () => discover();
+
+let addInfo = null;
+async function openAdd(repo) {
+  $("#addRepo").textContent = repo; $("#addBody").textContent = "Reading the file list…"; $("#aAdd").disabled = true; $("#addDlg").showModal();
+  try { addInfo = await api("/api/inspect?repo=" + encodeURIComponent(repo));
+    const q = addInfo.quants, pick = (q.find(x => x.quant === "Q4_K_M") || q.find(x => /^(IQ4|Q4)/.test(x.quant)) || q[0] || {}).quant;
+    $("#addBody").innerHTML = `<label class="lbl">Name in your catalog</label><input type="text" id="aLabel" value="${esc(repo.split("/").pop())}">
+      ${addInfo.has_gguf ? `<label class="lbl" style="margin-top:10px">Which file(s)</label><select id="aQuant">${q.map(x =>
+        `<option value="${esc(x.quant)}" ${x.quant === pick ? "selected" : ""}>${esc(x.quant)} — ${human(x.size)} (${x.files.length} file${x.files.length > 1 ? "s" : ""})</option>`).join("")}</select>
+        ${addInfo.aux.some(a => /mmproj/i.test(a.name)) ? '<label style="display:block;margin-top:8px"><input type="checkbox" id="aAux" checked> Include the vision projector (mmproj)</label>' : ""}`
+      : `<div class="warn" style="margin-top:10px">No GGUF files: the whole repository (${human(addInfo.total)}) will be downloaded.</div>`}`;
+    $("#aAdd").disabled = false;
+  } catch (e) { $("#addBody").innerHTML = `<span class="bad">${esc(e.message)}</span>`; }
+}
+$("#aCancel").onclick = () => $("#addDlg").close();
+$("#aAdd").onclick = async () => {
+  try { const r = await api("/api/custom/add", { repo: addInfo.repo, label: $("#aLabel").value,
+      quant: $("#aQuant") ? $("#aQuant").value : "", aux: $("#aAux") ? $("#aAux").checked : false });
+    $("#addDlg").close(); toast(`Added ${r.label} (${r.size_gb} GB) to the catalog under Custom`); refresh(); discover();
+  } catch (e) { toast(e.message, true); } };
+
+// ── Refresh loop ──
+let firstLoad = true;
+async function refresh() {
+  try { S = await api("/api/state"); } catch (e) { $("#ovTxt").textContent = "Lost contact with the program. Is it still running?"; return; }
+  if (firstLoad || document.activeElement !== $("#dest")) $("#dest").value = S.settings.dest;
+  $("#recentList").innerHTML = S.settings.recent.map(r => `<option value="${esc(r)}">`).join("");
+  $("#quant").value = S.settings.quant; $("#full").checked = S.settings.full; $("#notify").checked = S.settings.notify;
+  $("#tokState").textContent = S.token_set ? "(set)" : "";
+  $("#diskTxt").innerHTML = S.disk.free != null ? `${human(S.disk.free)} free of ${human(S.disk.total)}` : '<span class="warn">Folder not reachable</span>';
+  if (firstLoad) $("#terms").innerHTML = S.terms.map(t => `<button class="btn small" data-term="${esc(t)}">${esc(t)}</button>`).join(" ");
+  $("#terms").querySelectorAll("button[data-term]").forEach(b => b.onclick = () => discover(b.dataset.term));
+  if (!document.querySelector("#catBody input:focus")) renderCatalog();
+  renderJobs();
+  const box = $("#logBox"), atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 5;
+  box.textContent = S.log.join("\n") || "Nothing yet."; if (atEnd) box.scrollTop = box.scrollHeight;
+  firstLoad = false;
+}
+refresh(); setInterval(() => { if (!document.hidden || S?.jobs.some(j => j.status === "downloading")) refresh(); }, 1000);
+</script>
+</body>
+</html>

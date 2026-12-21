@@ -34,7 +34,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-HUB = "https://huggingface.co"
+HUB = os.environ.get("HF_ENDPOINT", "https://huggingface.co").rstrip("/")  # HF_ENDPOINT: a mirror
 USER_AGENT = "model-downloader/1.0"
 CHUNK = 1024 * 1024
 TIMEOUT = 60
@@ -304,18 +304,31 @@ def is_temporary(error: Exception) -> bool:
     return isinstance(error, (OSError, EOFError))
 
 
-def with_retries(action, what: str):
+class Cancelled(Exception):
+    """The user stopped the download (used by the UI)."""
+
+
+def with_retries(action, what: str, log=None, cancel=None):
     """Run action(), retrying temporary network failures with backoff."""
     for attempt in range(1, MAX_RETRIES + 1):
         try:
             return action()
+        except Cancelled:
+            raise
         except Exception as error:
             if not is_temporary(error) or attempt == MAX_RETRIES:
                 raise
             wait = 5 * 2 ** (attempt - 1)
-            print(f"\n      {what} failed ({type(error).__name__}: {error}).")
-            print(f"      Retry {attempt}/{MAX_RETRIES - 1} in {wait}s ...")
-            time.sleep(wait)
+            message = (f"{what} failed ({type(error).__name__}: {error}). "
+                       f"Retry {attempt}/{MAX_RETRIES - 1} in {wait}s ...")
+            if log:
+                log(message)
+            else:
+                print(f"\n      {message}")
+            for _ in range(wait * 10):
+                if cancel is not None and cancel.is_set():
+                    raise Cancelled()
+                time.sleep(0.1)
 
 
 def open_url(url: str, token, extra_headers=None):
@@ -381,8 +394,13 @@ class ProgressBar:
             sys.stdout.flush()
 
 
-def fetch_file(repo: str, name: str, size: int, local_path: str, token) -> None:
-    """Download one file to local_path, resuming a partial download if present."""
+def fetch_file(repo: str, name: str, size: int, local_path: str, token,
+               progress=None, cancel=None) -> None:
+    """Download one file to local_path, resuming a partial download if present.
+
+    progress(done_bytes, total_bytes), if given, replaces the terminal bar.
+    cancel, a threading.Event, stops the download (the .part file is kept).
+    """
     part_path = local_path + ".part"
     os.makedirs(os.path.dirname(local_path), exist_ok=True)
     url = f"{HUB}/{repo}/resolve/main/{urllib.parse.quote(name)}"
@@ -396,19 +414,29 @@ def fetch_file(repo: str, name: str, size: int, local_path: str, token) -> None:
         with open_url(url, token, headers) as response:
             if have and response.status != 206:  # server ignored the resume request
                 have = 0
-            bar = ProgressBar(size, have)
-            if have:
+            bar = None if progress else ProgressBar(size, have)
+            if have and not progress:
                 print(f"      resuming at {human(have)}")
+            done = have
+            if progress:
+                progress(done, size)
             try:
                 with open(part_path, "ab" if have else "wb") as output:
                     while True:
+                        if cancel is not None and cancel.is_set():
+                            raise Cancelled()
                         chunk = response.read(CHUNK)
                         if not chunk:
                             break
                         output.write(chunk)
-                        bar.advance(len(chunk))
+                        done += len(chunk)
+                        if progress:
+                            progress(done, size)
+                        else:
+                            bar.advance(len(chunk))
             finally:
-                bar.finish()
+                if bar:
+                    bar.finish()
         got = os.path.getsize(part_path)
         if size and got < size:
             raise EOFError(f"connection closed after {human(got)} of {human(size)}")
