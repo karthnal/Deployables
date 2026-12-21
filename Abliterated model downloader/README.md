@@ -4,6 +4,8 @@ Downloads abliterated and uncensored open-weight models from Hugging Face, on Wi
 
 By default it fetches one ~4-bit quantization per GGUF model, plus its vision projector if there is one, instead of the whole repository.
 
+New to this? [GLOSSARY.md](GLOSSARY.md) explains the words you will see: GGUF, Q4_K_M, 35B-A3B, abliterated, gated, mmproj and more.
+
 ## The window (recommended)
 
 Run `download-ui.bat` on Windows or `./download-ui.sh` on Linux. A page opens in your browser. Keep the console window open while downloading.
