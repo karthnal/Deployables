@@ -29,7 +29,7 @@
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
   .grow { flex: 1; min-width: 200px; }
   label.lbl { color: var(--muted); font-size: 12px; display: block; margin-bottom: 4px; }
-  input[type=text], input[type=password], select {
+  input[type=text], input[type=password], input[type=number], select {
     background: var(--panel2); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
     padding: 7px 9px; font: inherit; width: 100%; }
   input[type=checkbox] { accent-color: var(--accent); width: 15px; height: 15px; }
@@ -135,6 +135,17 @@
         <label><input type="checkbox" id="notify"> Notify when done</label>
       </div>
     </div>
+    <div class="row" style="margin-top:10px;align-items:flex-end">
+      <div style="width:150px">
+        <label class="lbl" title="Memory on your graphics card (VRAM). Models run fast when they fit here.">Graphics memory (GB)</label>
+        <input type="number" id="vramGb" min="0" max="4096" step="1">
+      </div>
+      <div style="width:150px">
+        <label class="lbl" title="Your computer's normal memory. A model that spills into it still runs, but slower.">RAM (GB)</label>
+        <input type="number" id="ramGb" min="0" max="4096" step="1">
+      </div>
+      <div class="grow hint" id="memTxt" style="margin:0">Checking your memory…</div>
+    </div>
   </div>
 
   <section id="tab-catalog" class="on">
@@ -147,13 +158,14 @@
           <option value="24">Up to 24 GB</option><option value="48">Up to 48 GB</option><option value="100">Up to 100 GB</option>
         </select>
         <label><input type="checkbox" id="hideHave"> Hide downloaded</label>
+        <label title="Hide models marked too big for your memory"><input type="checkbox" id="fitOnly"> Only what fits</label>
       </div>
       <div class="scroll">
         <table>
           <thead><tr>
             <th style="width:30px"><input type="checkbox" id="selAll" title="Select all shown"></th>
             <th data-sort="label">Model</th><th data-sort="family">Family</th>
-            <th data-sort="size_gb" class="num">Size</th><th>Status</th>
+            <th data-sort="size_gb" class="num">Size</th><th title="Will it fit your memory? Set your memory above.">Fits?</th><th>Status</th>
           </tr></thead>
           <tbody id="catBody"></tbody>
         </table>
@@ -178,22 +190,27 @@
   <section id="tab-discover">
     <div class="card">
       <div class="row">
-        <input type="text" id="dq" placeholder="Search Hugging Face, e.g. abliterated qwen" class="grow" style="width:auto">
+        <select id="dsrc" style="width:150px" title="Where to search. Files always download from Hugging Face.">
+          <option value="hf">Hugging Face</option><option value="bay">Hugging Bay</option>
+        </select>
+        <input type="text" id="dq" placeholder="Search, e.g. abliterated qwen" class="grow" style="width:auto">
         <select id="dsort" style="width:170px">
           <option value="lastModified">Newest updated</option><option value="createdAt">Newest created</option>
           <option value="downloads">Most downloaded</option><option value="likes">Most liked</option>
         </select>
         <label><input type="checkbox" id="dgguf" checked> GGUF only</label>
         <label><input type="checkbox" id="dhide" checked> Hide ones I have</label>
+        <label id="duncWrap" style="display:none" title="Hugging Bay's own label. It misses many uncensored models, so it is off by default."><input type="checkbox" id="dunc"> Uncensored label only</label>
         <button class="btn primary" id="dgo">Search</button>
       </div>
       <div class="row" id="terms" style="margin-top:8px"></div>
-      <div class="hint">Results come straight from Hugging Face and nobody has checked them. Look at a model's page before you add it.
+      <div class="hint" id="dHint">Results come straight from Hugging Face and nobody has checked them. Look at a model's page before you add it.
         Added models go into <span class="mono">custom-models.json</span> and show in the catalog under “Custom”.</div>
     </div>
     <div class="card"><div class="scroll"><table>
-      <thead><tr><th>Repository</th><th class="num">Downloads</th><th class="num">Likes</th><th>Updated</th><th></th></tr></thead>
-      <tbody id="dBody"><tr><td colspan="5" class="muted">Search to see models.</td></tr></tbody>
+      <thead><tr><th>Repository</th><th class="num" title="Size of the file Hugging Bay suggests (Hugging Bay only)">Size</th><th>Licence</th>
+        <th class="num">Downloads</th><th class="num">Likes</th><th>Updated</th><th></th></tr></thead>
+      <tbody id="dBody"><tr><td colspan="7" class="muted">Search to see models.</td></tr></tbody>
     </table></div></div>
   </section>
 
@@ -251,6 +268,30 @@ const dur = s => { if (s == null || !isFinite(s)) return "--"; s = Math.round(s)
   const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60;
   return h ? `${h}h ${m}m` : m ? `${m}m ${x}s` : `${x}s`; };
 
+// Will a model of this many bytes fit? A rule of thumb, not a promise: the file must sit in
+// memory, plus about 1.5 GB for the conversation and the program. RAM is counted at 70%,
+// leaving the rest for the system.
+const GB = 1e9, OVERHEAD = 1.5 * GB;
+function memBudget() {
+  const m = S.memory || {}, set = S.settings;
+  const vram = set.vram_gb != null ? set.vram_gb * GB : (m.vram || 0);
+  const ram = set.ram_gb != null ? set.ram_gb * GB : (m.ram || 0);
+  return { vram, ram: m.shared && set.ram_gb == null ? 0 : ram, known: !!(vram || ram) };
+}
+function fit(bytes) {
+  const b = memBudget(); if (!b.known || !bytes) return "";
+  const need = bytes + OVERHEAD;
+  if (b.vram && need <= b.vram) return "gpu";
+  if (need <= b.vram + b.ram * 0.7) return b.vram ? "split" : "ram";
+  return "no";
+}
+const FIT = { gpu: ["fits", "good", "Fits in graphics memory: runs fast"],
+  split: ["partly", "warn", "Spills from graphics memory into RAM: runs, but slower"],
+  ram: ["RAM only", "warn", "No graphics memory counted: runs on the processor, slowly"],
+  no: ["too big", "bad", "Needs more memory than this computer has"] };
+const fitTag = bytes => { const f = fit(bytes); return f ? `<span class="tag ${FIT[f][1]}" title="${FIT[f][2]}">${FIT[f][0]}</span>` : ""; };
+const fitText = bytes => { const f = fit(bytes); return f ? " · " + FIT[f][0] : ""; };
+
 async function api(path, body) {
   const opts = { headers: { "X-Key": KEY } };
   if (body !== undefined) { opts.method = "POST"; opts.body = JSON.stringify(body); opts.headers["Content-Type"] = "application/json"; }
@@ -275,6 +316,8 @@ document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
 function saveSettings(extra) { return api("/api/settings", extra).then(refresh).catch(e => toast(e.message, true)); }
 $("#dest").onchange = () => saveSettings({ dest: $("#dest").value });
 $("#quant").onchange = () => saveSettings({ quant: $("#quant").value });
+$("#vramGb").onchange = () => saveSettings({ vram_gb: $("#vramGb").value });
+$("#ramGb").onchange = () => saveSettings({ ram_gb: $("#ramGb").value });
 $("#full").onchange = () => saveSettings({ full: $("#full").checked });
 $("#notify").onchange = () => { saveSettings({ notify: $("#notify").checked });
   if ($("#notify").checked && "Notification" in window && Notification.permission === "default") Notification.requestPermission(); };
@@ -345,7 +388,7 @@ $("#fpNative").onclick = async () => {
 // ── Catalog ──
 function visibleRows() {
   const q = $("#search").value.toLowerCase(), fam = $("#famFilter").value, max = parseFloat($("#sizeFilter").value) || Infinity;
-  let rows = S.catalog.filter(r => (!fam || r.family === fam) && r.size_gb <= max && !($("#hideHave").checked && r.disk === "done")
+  let rows = S.catalog.filter(r => (!fam || r.family === fam) && r.size_gb <= max && !($("#hideHave").checked && r.disk === "done") && !($("#fitOnly").checked && fit(r.size_gb * GB) === "no")
     && (!q || (r.label + " " + r.repo + " " + r.family).toLowerCase().includes(q)));
   if (sortKey) rows = rows.slice().sort((a, b) => (a[sortKey] > b[sortKey] ? 1 : a[sortKey] < b[sortKey] ? -1 : 0) * sortDir);
   return rows;
@@ -367,16 +410,16 @@ function renderCatalog() {
     if (!sortKey && r.family !== fam) { fam = r.family;
       const members = rows.filter(x => x.family === fam), n = members.filter(x => selected.has(x.index)).length;
       html += `<tr class="fam" data-fam="${esc(fam)}"><td><input type="checkbox" data-famsel="${esc(fam)}" ${n && n === members.length ? "checked" : ""}></td>
-        <td colspan="4">${collapsed.has(fam) ? "▸" : "▾"} ${esc(fam)} <span class="muted">(${members.length}, ~${Math.round(members.reduce((s, x) => s + x.size_gb, 0))} GB)</span></td></tr>`; }
+        <td colspan="5">${collapsed.has(fam) ? "▸" : "▾"} ${esc(fam)} <span class="muted">(${members.length}, ~${Math.round(members.reduce((s, x) => s + x.size_gb, 0))} GB)</span></td></tr>`; }
     if (!sortKey && collapsed.has(r.family)) continue;
     html += `<tr class="${selected.has(r.index) ? "sel" : ""}" data-i="${r.index}">
       <td><input type="checkbox" data-sel="${r.index}" ${selected.has(r.index) ? "checked" : ""}></td>
       <td>${esc(r.label)}${r.gated ? '<span class="tag warn" title="Needs a Hugging Face token and accepted terms">gated</span>' : ""}${r.whole_repo ? '<span class="tag" title="Downloads every file in the repository">whole repo</span>' : ""}
         <div class="muted mono">${esc(r.repo)}</div></td>
       <td>${esc(r.family)}${r.family === "Custom" ? ` <button class="btn small danger" data-rm="${esc(r.repo)}">remove</button>` : ""}</td>
-      <td class="num">${r.size_gb.toFixed(1)} GB</td><td>${statusCell(r)}</td></tr>`;
+      <td class="num">${r.size_gb.toFixed(1)} GB</td><td>${fitTag(r.size_gb * GB)}</td><td>${statusCell(r)}</td></tr>`;
   }
-  $("#catBody").innerHTML = html || '<tr><td colspan="5" class="muted">No models match.</td></tr>';
+  $("#catBody").innerHTML = html || '<tr><td colspan="6" class="muted">No models match.</td></tr>';
   $("#catBody").querySelectorAll("input[data-sel]").forEach(c => c.onchange = () => { const i = +c.dataset.sel;
     c.checked ? selected.add(i) : selected.delete(i); renderCatalog(); });
   $("#catBody").querySelectorAll("input[data-famsel]").forEach(c => { c.onclick = e => e.stopPropagation();
@@ -393,7 +436,7 @@ function renderCatalog() {
   $("#queueBtn").disabled = !sel.length;
   $("#selAll").checked = rows.length && rows.every(r => selected.has(r.index));
 }
-["#search", "#famFilter", "#sizeFilter", "#hideHave"].forEach(s => $(s).addEventListener("input", renderCatalog));
+["#search", "#famFilter", "#sizeFilter", "#hideHave", "#fitOnly"].forEach(s => $(s).addEventListener("input", renderCatalog));
 $("#selAll").onchange = () => { visibleRows().forEach(r => $("#selAll").checked ? selected.add(r.index) : selected.delete(r.index)); renderCatalog(); };
 $("#clearSel").onclick = () => { selected.clear(); renderCatalog(); };
 document.querySelectorAll("th[data-sort]").forEach(th => th.onclick = () => {
@@ -428,7 +471,8 @@ function renderJobs() {
     const files = j.files.map(f => { const p = f.size ? f.done / f.size * 100 : (f.status === "done" ? 100 : 0);
       return `<div class="file"><div class="mono" style="word-break:break-all">${esc(f.name)}</div>
         <div class="bar ${f.status === "done" ? "good" : f.status === "error" ? "bad" : ""}"><i style="width:${p.toFixed(1)}%"></i></div>
-        <div class="muted">${human(f.done)} / ${human(f.size)} <span class="${f.status === "error" ? "bad" : ""}">${esc(f.status)}</span></div></div>`; }).join("");
+        <div class="muted">${human(f.done)} / ${human(f.size)} <span class="${f.status === "error" ? "bad" : ""}">${esc(f.status)}</span>
+        ${f.verified ? '<span class="good" title="The file matches the sha256 checksum Hugging Face lists for it">✓ checksum matches</span>' : ""}</div></div>`; }).join("");
     return `<div class="job ${openJobs.has(j.id) ? "open" : ""}" data-id="${j.id}">
       <div class="head"><div class="grow"><span class="title">${esc(j.label)}</span> <span class="tag ${cls}">${st}</span>
         <div class="sub muted mono">${esc(j.repo)} → ${esc(j.dest)}</div></div>${jobButtons(j)}</div>
@@ -473,22 +517,42 @@ $("#clearDone").onclick = () => api("/api/clear", {}).then(refresh);
 $("#pauseAll").onclick = () => api("/api/pause-all", {}).then(refresh);
 
 // ── Discover ──
+const SRC_HINT = {
+  hf: `Results come straight from Hugging Face and nobody has checked them. Look at a model's page before you add it.
+    Added models go into <span class="mono">custom-models.json</span> and show in the catalog under “Custom”.`,
+  bay: `Hugging Bay is an index of Hugging Face models run by one person (huggingbay.xyz). It adds sizes and licences, and is
+    about a day behind. Only the search goes there: files still download from Hugging Face and are checked against its checksum.` };
+const LICENCE_OK = /^(apache-2\.0|mit|bsd|cc-by-4\.0)/i;
+function licenceCell(l) {
+  if (!l) return '<span class="muted">—</span>';
+  const cls = LICENCE_OK.test(l) ? "good" : /^(no-license|none|unknown)/i.test(l) ? "warn" : "";
+  const tip = cls === "good" ? "Lets you use it for nearly anything, business use included"
+    : cls === "warn" ? "No clear permission: fine to try at home, risky for anything you sell" : "Read the licence on the model's page";
+  return `<span class="tag ${cls}" style="margin:0" title="${tip}">${esc(l)}</span>`;
+}
 async function discover(q) {
   if (q !== undefined) $("#dq").value = q;
-  $("#dBody").innerHTML = '<tr><td colspan="5" class="muted">Searching Hugging Face…</td></tr>';
+  const src = $("#dsrc").value;
+  $("#dBody").innerHTML = `<tr><td colspan="7" class="muted">Searching ${src === "bay" ? "Hugging Bay" : "Hugging Face"}…</td></tr>`;
   try {
-    const rows = await api(`/api/discover?q=${encodeURIComponent($("#dq").value)}&sort=${$("#dsort").value}&gguf=${$("#dgguf").checked ? 1 : 0}`);
-    const shown = rows.filter(r => !($("#dhide").checked && r.known));
+    const res = await api(`/api/discover?source=${src}&q=${encodeURIComponent($("#dq").value)}&sort=${$("#dsort").value}`
+      + `&gguf=${$("#dgguf").checked ? 1 : 0}&unc=${src === "bay" && $("#dunc").checked ? 1 : 0}`);
+    const shown = res.rows.filter(r => !($("#dhide").checked && r.known));
     $("#dBody").innerHTML = shown.map(r => `<tr><td><a class="mono" href="https://huggingface.co/${esc(r.repo)}" target="_blank" rel="noopener noreferrer">${esc(r.repo)}</a>
-        ${r.gated ? '<span class="tag warn">gated</span>' : ""}${r.known ? '<span class="tag good">in catalog</span>' : ""}</td>
+        ${r.gated ? '<span class="tag warn">gated</span>' : ""}${r.known ? '<span class="tag good">in catalog</span>' : ""}
+        ${r.bay_url ? `<a class="muted" style="font-size:12px;margin-left:6px" href="${esc(r.bay_url)}" target="_blank" rel="noopener noreferrer">on Hugging Bay</a>` : ""}</td>
+      <td class="num">${r.size ? human(r.size) + fitTag(r.size) : '<span class="muted">—</span>'}</td><td>${licenceCell(r.license)}</td>
       <td class="num">${(r.downloads || 0).toLocaleString()}</td><td class="num">${r.likes || 0}</td><td>${esc(r.updated)}</td>
       <td>${r.known ? "" : `<button class="btn small" data-add="${esc(r.repo)}">Add…</button>`}</td></tr>`).join("")
-      || '<tr><td colspan="5" class="muted">Nothing new found.</td></tr>';
+      || '<tr><td colspan="7" class="muted">Nothing new found.</td></tr>';
     $("#dBody").querySelectorAll("button[data-add]").forEach(b => b.onclick = () => openAdd(b.dataset.add));
-  } catch (e) { $("#dBody").innerHTML = `<tr><td colspan="5" class="bad">${esc(e.message)}</td></tr>`; }
+  } catch (e) { $("#dBody").innerHTML = `<tr><td colspan="7" class="bad">${esc(e.message)}</td></tr>`; }
 }
 $("#dgo").onclick = () => discover(); $("#dq").onkeydown = e => { if (e.key === "Enter") discover(); };
-$("#dhide").onchange = () => discover();
+$("#dhide").onchange = () => discover(); $("#dunc").onchange = () => discover();
+$("#dsrc").onchange = () => { const bay = $("#dsrc").value === "bay";
+  $("#duncWrap").style.display = bay ? "" : "none"; $("#dHint").innerHTML = SRC_HINT[$("#dsrc").value];
+  if ($("#dq").value.trim()) discover(); };
 
 let addInfo = null;
 async function openAdd(repo) {
@@ -497,7 +561,7 @@ async function openAdd(repo) {
     const q = addInfo.quants, pick = (q.find(x => x.quant === "Q4_K_M") || q.find(x => /^(IQ4|Q4)/.test(x.quant)) || q[0] || {}).quant;
     $("#addBody").innerHTML = `<label class="lbl">Name in your catalog</label><input type="text" id="aLabel" value="${esc(repo.split("/").pop())}">
       ${addInfo.has_gguf ? `<label class="lbl" style="margin-top:10px">Which file(s)</label><select id="aQuant">${q.map(x =>
-        `<option value="${esc(x.quant)}" ${x.quant === pick ? "selected" : ""}>${esc(x.quant)} — ${human(x.size)} (${x.files.length} file${x.files.length > 1 ? "s" : ""})</option>`).join("")}</select>
+        `<option value="${esc(x.quant)}" ${x.quant === pick ? "selected" : ""}>${esc(x.quant)} — ${human(x.size)} (${x.files.length} file${x.files.length > 1 ? "s" : ""})${fitText(x.size)}</option>`).join("")}</select>
         ${addInfo.aux.some(a => /mmproj/i.test(a.name)) ? '<label style="display:block;margin-top:8px"><input type="checkbox" id="aAux" checked> Include the vision projector (mmproj)</label>' : ""}`
       : `<div class="warn" style="margin-top:10px">No GGUF files: the whole repository (${human(addInfo.total)}) will be downloaded.</div>`}`;
     $("#aAdd").disabled = false;
@@ -518,6 +582,13 @@ async function refresh() {
   $("#recentList").innerHTML = S.settings.recent.map(r => `<option value="${esc(r)}">`).join("");
   $("#quant").value = S.settings.quant; $("#full").checked = S.settings.full; $("#notify").checked = S.settings.notify;
   $("#tokState").textContent = S.token_set ? "(set)" : "";
+  const m = S.memory || {}, gb = n => n ? Math.round(n / GB) : "";
+  $("#vramGb").placeholder = m.vram ? gb(m.vram) + " found" : "not found"; $("#ramGb").placeholder = m.ram ? gb(m.ram) + " found" : "not found";
+  if (document.activeElement !== $("#vramGb")) $("#vramGb").value = S.settings.vram_gb ?? "";
+  if (document.activeElement !== $("#ramGb")) $("#ramGb").value = S.settings.ram_gb ?? "";
+  $("#memTxt").innerHTML = !m.checked ? "Checking your memory…" : (m.gpu ? `Found: ${esc(m.gpu)}${m.vram ? ", " + gb(m.vram) + " GB" : ""}. ` :
+      "No graphics card found (only NVIDIA cards and Apple Silicon are detected). Type your graphics memory if you have one. ")
+    + "The “Fits?” marks are a rough guide: the file plus about 1.5 GB must fit. Leave a box empty to use what was found.";
   $("#diskTxt").innerHTML = S.disk.free != null ? `${human(S.disk.free)} free of ${human(S.disk.total)}` : '<span class="warn">Folder not reachable</span>';
   if (firstLoad) $("#terms").innerHTML = S.terms.map(t => `<button class="btn small" data-term="${esc(t)}">${esc(t)}</button>`).join(" ");
   $("#terms").querySelectorAll("button[data-term]").forEach(b => b.onclick = () => discover(b.dataset.term));

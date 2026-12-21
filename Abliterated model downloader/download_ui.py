@@ -8,7 +8,9 @@ Run it and it opens a page in your browser:
 
 The page lets you pick models from the catalog, choose where they are saved,
 watch each file's progress, pause, resume and cancel, and search Hugging Face
-for newer models to add to your own list (custom-models.json).
+for newer models to add to your own list (custom-models.json). Search can use
+Hugging Face itself or Hugging Bay (huggingbay.xyz), an index of Hugging Face
+models; files always come from Hugging Face and are checked against its sha256.
 
 The server listens on 127.0.0.1 only and every request must carry a random key
 that is part of the address it prints, so other sites and other machines
@@ -18,9 +20,11 @@ cannot drive it.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import fnmatch
 import json
 import os
+import re
 import secrets
 import shutil
 import string
@@ -30,6 +34,7 @@ import threading
 import time
 import urllib.error
 import urllib.parse
+import urllib.request
 import webbrowser
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -45,6 +50,8 @@ PAGE_PATH = os.path.join(HERE, "download_ui.html")
 DISCOVER_TERMS = ["abliterated", "uncensored", "heretic", "obliterated", "derestricted",
                   "lorablated", "decensored", "unbound", "josiefied"]
 WEIGHT_EXT = (".gguf", ".safetensors", ".bin")
+BAY = os.environ.get("HUGGING_BAY", "https://huggingbay.xyz").rstrip("/")
+REPO_RE = re.compile(r"^[A-Za-z0-9][\w.-]*/[\w.-]+$")
 
 lock = threading.RLock()
 wake = threading.Event()
@@ -73,6 +80,8 @@ settings = {
     "quant": "",
     "full": False,
     "notify": True,
+    "vram_gb": None,  # None means use what was detected
+    "ram_gb": None,
 }
 settings.update(load_json(SETTINGS_PATH, {}))
 hf_token = os.environ.get("HF_TOKEN") or None  # kept in memory only, never saved
@@ -244,12 +253,15 @@ def run_job(job, cancel):
                 job["eta"] = left / job["speed"] if job["speed"] else None
 
         try:
-            dm.with_retries(
+            result = dm.with_retries(
                 lambda: dm.fetch_file(job["repo"], f["name"], f["size"], f["local"], hf_token,
                                       progress=progress, cancel=cancel),
                 f"Download of {f['name']}", log=lambda m: log(m, job), cancel=cancel)
             with lock:
                 f["status"], f["done"] = "done", f["size"] or f["done"]
+                f["verified"] = result == "verified"
+            if result == "verified":
+                log(f"{f['name']}: checksum matches Hugging Face", job)
         except dm.Cancelled:
             with lock:
                 f["status"] = "waiting"
@@ -348,8 +360,56 @@ def hf_get(path):
         return json.load(response)
 
 
-def discover(term, sort, gguf_only):
+def bay_get(path):
+    """Read Hugging Bay's public API. No token or other detail of yours is sent."""
+    request = urllib.request.Request(f"{BAY}{path}", headers={"User-Agent": dm.USER_AGENT,
+                                                             "Accept": "application/json"})
+    with urllib.request.urlopen(request, timeout=dm.TIMEOUT) as response:
+        return json.load(response)
+
+
+def number(value):
+    return int(value) if isinstance(value, (int, float)) and value >= 0 else 0
+
+
+def discover_bay(term, sort, gguf_only, uncensored):
+    query = {"q": term, "limit": "100",
+             "sort": {"downloads": "downloads", "likes": "stars"}.get(sort, "updated")}
+    if gguf_only:
+        query["format"] = "gguf"
+    if uncensored:
+        query["uncensored"] = "only"
+    try:
+        data = bay_get("/api/v1/search?" + urllib.parse.urlencode(query))
+    except urllib.error.HTTPError as error:
+        raise ValueError(f"Hugging Bay returned HTTP {error.code}. Try again, or search Hugging Face.")
+    except (OSError, ValueError) as error:
+        raise ValueError(f"could not reach Hugging Bay ({error}). Try again, or search Hugging Face.")
+    known = {entry[2].lower() for entry in catalog()}
+    out = []
+    for row in data.get("rows", []) if isinstance(data, dict) else []:
+        upstream = row.get("upstream") or {}
+        repo = upstream.get("repoId") or row.get("repo") or ""
+        # Only Hugging Face models: that is where the file is fetched and checked.
+        if upstream.get("provider") != "huggingface" or not REPO_RE.match(repo):
+            continue
+        rid = str(row.get("id") or "")
+        size = row.get("defaultDownloadBytes")
+        out.append({
+            "repo": repo, "downloads": number(row.get("downloadCount")),
+            "likes": number(row.get("stars")), "updated": str(row.get("updatedAt") or "")[:10],
+            "gated": bool(upstream.get("gated")), "known": repo.lower() in known,
+            "license": str(row.get("licenseLabel") or row.get("license") or "")[:40],
+            "size": int(size) if isinstance(size, (int, float)) and size > 0 else None,
+            "bay_url": f"{BAY}/artifact/{rid}" if re.fullmatch(r"[a-z0-9-]{1,200}", rid) else "",
+        })
+    return {"rows": out, "total": data.get("total") if isinstance(data, dict) else None}
+
+
+def discover(term, sort, gguf_only, source="hf", uncensored=False):
     term = term.strip()[:80] or "abliterated"
+    if source == "bay":
+        return discover_bay(term, sort, gguf_only, uncensored)
     query = {"search": term, "sort": sort if sort in ("lastModified", "downloads", "likes", "createdAt") else "lastModified",
              "direction": "-1", "limit": "100", "full": "false"}
     if gguf_only:
@@ -366,7 +426,7 @@ def discover(term, sort, gguf_only):
             "updated": (item.get("lastModified") or item.get("createdAt") or "")[:10],
             "gated": bool(item.get("gated")), "known": repo.lower() in known,
         })
-    return out
+    return {"rows": out, "total": None}
 
 
 def inspect_repo(repo):
@@ -427,6 +487,53 @@ def remove_custom(repo):
     data = load_json(CUSTOM_PATH, [])
     data = [d for d in data if isinstance(d, dict) and d.get("repo", "").lower() != repo.lower()]
     save_json(CUSTOM_PATH, data)
+
+
+# ── Memory, for "will it fit" ────────────────────────────────────────────────
+
+memory = {"ram": None, "vram": None, "gpu": "", "shared": False, "checked": False}
+
+
+def detect_memory():
+    """Find total RAM and graphics memory. Anything not found stays None."""
+    ram = vram = None
+    gpu, shared = "", False
+    try:
+        if os.name == "nt":
+            class Status(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong)] + [
+                    (n, ctypes.c_ulonglong) for n in ("total", "avail", "page", "apage", "virt", "avirt", "ext")]
+            status = Status()
+            status.dwLength = ctypes.sizeof(Status)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                ram = status.total
+        elif sys.platform == "darwin":
+            ram = int(subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True,
+                                     timeout=5).stdout.strip())
+        else:
+            with open("/proc/meminfo") as handle:
+                for line in handle:
+                    if line.startswith("MemTotal:"):
+                        ram = int(line.split()[1]) * 1024
+    except (OSError, ValueError, subprocess.SubprocessError, AttributeError):
+        pass
+    if sys.platform == "darwin" and os.uname().machine == "arm64" and ram:
+        # Apple Silicon shares one pool; macOS lets the GPU use about three quarters.
+        vram, gpu, shared = int(ram * 0.75), "Apple Silicon (shared memory)", True
+    elif shutil.which("nvidia-smi"):
+        try:
+            flags = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW
+            out = subprocess.run(["nvidia-smi", "--query-gpu=name,memory.total",
+                                  "--format=csv,noheader,nounits"], capture_output=True, text=True,
+                                 timeout=8, creationflags=flags).stdout
+            cards = [line.rsplit(",", 1) for line in out.strip().splitlines() if "," in line]
+            if cards:
+                vram = sum(int(float(mib)) for _n, mib in cards) * 1024 * 1024
+                gpu = " + ".join(n.strip() for n, _m in cards)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+    with lock:
+        memory.update(ram=ram, vram=vram, gpu=gpu, shared=shared, checked=True)
 
 
 # ── Folders ──────────────────────────────────────────────────────────────────
@@ -598,7 +705,9 @@ def state():
         } for i, e in enumerate(entries)]
         return {
             "catalog": rows,
-            "settings": {k: settings[k] for k in ("dest", "recent", "quant", "full", "notify")},
+            "settings": {k: settings[k] for k in ("dest", "recent", "quant", "full", "notify",
+                                                  "vram_gb", "ram_gb")},
+            "memory": dict(memory),
             "token_set": bool(hf_token),
             "disk": disk_info(dest),
             "jobs": [public_job(j) for j in jobs],
@@ -659,7 +768,8 @@ class Handler(BaseHTTPRequestHandler):
                                        "dest": settings["dest"]})
             if url.path == "/api/discover":
                 return self.send(200, discover(query.get("q", ""), query.get("sort", ""),
-                                               query.get("gguf", "1") == "1"))
+                                               query.get("gguf", "1") == "1",
+                                               query.get("source", "hf"), query.get("unc") == "1"))
             if url.path == "/api/inspect":
                 return self.send(200, inspect_repo(query["repo"]))
             return self.send(404, {"error": "not found"})
@@ -687,6 +797,16 @@ class Handler(BaseHTTPRequestHandler):
                         settings["full"] = bool(data["full"])
                     if "notify" in data:
                         settings["notify"] = bool(data["notify"])
+                    for key in ("vram_gb", "ram_gb"):
+                        if key in data:
+                            value = data[key]
+                            if value in (None, ""):
+                                settings[key] = None
+                            else:
+                                number = float(value)
+                                if not 0 <= number <= 4096:
+                                    raise ValueError("memory must be between 0 and 4096 GB")
+                                settings[key] = number
                     if "token" in data:
                         hf_token = str(data["token"]).strip() or os.environ.get("HF_TOKEN") or None
                     save_json(SETTINGS_PATH, settings)
@@ -740,6 +860,7 @@ def main():
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     server.daemon_threads = True
     threading.Thread(target=worker, daemon=True).start()
+    threading.Thread(target=detect_memory, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_address[1]}/?key={KEY}"
     print("Model downloader UI is running.")
     print(f"Open: {url}", flush=True)
