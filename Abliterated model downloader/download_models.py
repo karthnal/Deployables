@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import os
 import re
 import shutil
@@ -329,6 +330,15 @@ class Cancelled(Exception):
     """The user stopped the download (used by the UI)."""
 
 
+class ChecksumError(ValueError):
+    """The finished file does not match the sha256 Hugging Face lists for it."""
+
+
+# sha256 of each large file, as Hugging Face lists it: {(repo, name): hex digest}.
+# Filled by list_repo_files; fetch_file checks every download against it.
+HASHES: dict[tuple[str, str], str] = {}
+
+
 def with_retries(action, what: str, log=None, cancel=None):
     """Run action(), retrying temporary network failures with backoff."""
     for attempt in range(1, MAX_RETRIES + 1):
@@ -363,7 +373,24 @@ def open_url(url: str, token, extra_headers=None):
 def list_repo_files(repo: str, token) -> list[tuple[str, int]]:
     with open_url(f"{HUB}/api/models/{repo}?blobs=true", token) as response:
         info = json.load(response)
-    return [(s["rfilename"], s.get("size") or 0) for s in info.get("siblings", [])]
+    siblings = info.get("siblings", [])
+    for s in siblings:
+        digest = (s.get("lfs") or {}).get("sha256")
+        if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest):
+            HASHES[(repo, s["rfilename"])] = digest
+    return [(s["rfilename"], s.get("size") or 0) for s in siblings]
+
+
+def hash_file(path: str, hasher, cancel=None) -> None:
+    """Feed an existing file into hasher (used for the part already downloaded)."""
+    with open(path, "rb") as handle:
+        while True:
+            if cancel is not None and cancel.is_set():
+                raise Cancelled()
+            chunk = handle.read(CHUNK * 8)
+            if not chunk:
+                return
+            hasher.update(chunk)
 
 
 class ProgressBar:
@@ -416,12 +443,17 @@ class ProgressBar:
 
 
 def fetch_file(repo: str, name: str, size: int, local_path: str, token,
-               progress=None, cancel=None) -> None:
+               progress=None, cancel=None) -> str:
     """Download one file to local_path, resuming a partial download if present.
 
     progress(done_bytes, total_bytes), if given, replaces the terminal bar.
     cancel, a threading.Event, stops the download (the .part file is kept).
+    Returns "verified" when the file matched Hugging Face's sha256, or
+    "unchecked" when Hugging Face lists none (small files such as README.md).
+    Raises ChecksumError, and deletes the file, when it does not match.
     """
+    expected = HASHES.get((repo, name))
+    hasher = hashlib.sha256() if expected else None
     part_path = local_path + ".part"
     os.makedirs(os.path.dirname(local_path), exist_ok=True)
     url = f"{HUB}/{repo}/resolve/main/{urllib.parse.quote(name)}"
@@ -435,6 +467,8 @@ def fetch_file(repo: str, name: str, size: int, local_path: str, token,
         with open_url(url, token, headers) as response:
             if have and response.status != 206:  # server ignored the resume request
                 have = 0
+            if hasher and have:
+                hash_file(part_path, hasher, cancel)  # the part downloaded earlier
             bar = None if progress else ProgressBar(size, have)
             if have and not progress:
                 print(f"      resuming at {human(have)}")
@@ -450,6 +484,8 @@ def fetch_file(repo: str, name: str, size: int, local_path: str, token,
                         if not chunk:
                             break
                         output.write(chunk)
+                        if hasher:
+                            hasher.update(chunk)
                         done += len(chunk)
                         if progress:
                             progress(done, size)
@@ -464,7 +500,14 @@ def fetch_file(repo: str, name: str, size: int, local_path: str, token,
         if size and got > size:
             os.remove(part_path)
             raise ValueError(f"received {human(got)}, expected {human(size)}")
+    elif hasher:  # the whole file was already in the .part file
+        hash_file(part_path, hasher, cancel)
+    if hasher and hasher.hexdigest() != expected:
+        os.remove(part_path)
+        raise ChecksumError("the file does not match the checksum Hugging Face lists for it, so it "
+                            "was deleted. It was damaged or changed on the way. Try again.")
     os.replace(part_path, local_path)
+    return "verified" if hasher else "unchecked"
 
 
 def quant_pattern(quant: str) -> re.Pattern:
@@ -533,10 +576,12 @@ def download_model(plan, position: str, args) -> list[str]:
             continue
         print(f"{prefix}  ({human(size)})")
         try:
-            with_retries(
+            result = with_retries(
                 lambda: fetch_file(plan["repo"], name, size, local_path, args.token),
                 f"Download of {name}",
             )
+            if result == "verified":
+                print("      checksum matches Hugging Face")
         except urllib.error.HTTPError as error:
             errors.append(f"{name}: {explain_http(error)}")
             if error.code in (401, 403):
