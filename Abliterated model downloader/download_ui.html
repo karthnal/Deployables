@@ -64,9 +64,27 @@
   .stick { position: sticky; bottom: 0; background: var(--panel); border-top: 1px solid var(--line); padding: 10px 0 0; margin-top: 10px; }
   dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 10px; width: min(640px, 92vw); padding: 16px; }
   dialog::backdrop { background: rgba(0,0,0,.6); }
-  .dirs { max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; margin: 10px 0; }
-  .dirs div { padding: 6px 10px; cursor: pointer; border-bottom: 1px solid var(--line); }
-  .dirs div:hover { background: var(--panel2); }
+  dialog.wide { width: min(920px, 96vw); padding: 0; }
+  .fp { display: grid; grid-template-columns: 220px 1fr; height: min(560px, 80vh); }
+  .fp-side { border-right: 1px solid var(--line); overflow: auto; padding: 10px 0; background: var(--bg); }
+  .fp-side h4 { margin: 10px 14px 4px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+  .fp-side a { display: block; padding: 6px 14px; color: var(--text); text-decoration: none; cursor: pointer; font-size: 13px; }
+  .fp-side a:hover, .fp-side a.on { background: var(--panel2); }
+  .fp-side a small { display: block; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fp-side .mini { height: 4px; background: var(--panel2); border-radius: 2px; margin-top: 3px; overflow: hidden; }
+  .fp-side .mini i { display: block; height: 100%; background: var(--accent); }
+  .fp-main { display: flex; flex-direction: column; min-width: 0; }
+  .fp-top { padding: 12px 14px 8px; border-bottom: 1px solid var(--line); }
+  .crumbs { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; margin-top: 8px; font-size: 13px; }
+  .crumbs a { color: var(--text); padding: 2px 6px; border-radius: 4px; cursor: pointer; text-decoration: none; }
+  .crumbs a:hover { background: var(--panel2); }
+  .crumbs span { color: var(--muted); }
+  .fp-list { flex: 1; overflow: auto; }
+  .fp-list div { padding: 7px 14px; cursor: pointer; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: center; }
+  .fp-list div:hover { background: var(--panel2); }
+  .fp-list .model { color: var(--good); font-size: 11px; margin-left: auto; }
+  .fp-msg { padding: 24px 14px; color: var(--muted); }
+  .fp-bottom { padding: 10px 14px; border-top: 1px solid var(--line); }
   .toast { position: fixed; right: 20px; bottom: 20px; background: var(--panel2); border: 1px solid var(--line);
            padding: 10px 14px; border-radius: 8px; display: none; max-width: 420px; z-index: 20; }
   .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
@@ -184,17 +202,32 @@
   </section>
 </main>
 
-<dialog id="browseDlg">
-  <div class="row"><strong class="grow">Choose a folder</strong><select id="roots" style="width:160px"></select></div>
-  <div class="mono" id="bPath" style="margin-top:8px;word-break:break-all"></div>
-  <div class="hint" id="bDisk"></div>
-  <div class="dirs" id="bDirs"></div>
-  <div class="row">
-    <input type="text" id="newDir" placeholder="New folder name" class="grow" style="width:auto">
-    <button class="btn" id="mkDir">Create</button>
-  </div>
-  <div class="row" style="justify-content:flex-end;margin-top:12px">
-    <button class="btn" id="bCancel">Cancel</button><button class="btn primary" id="bUse">Use this folder</button>
+<dialog id="browseDlg" class="wide">
+  <div class="fp">
+    <div class="fp-side" id="fpSide"><div class="fp-msg">Loading drives…</div></div>
+    <div class="fp-main">
+      <div class="fp-top">
+        <div class="row" style="flex-wrap:nowrap">
+          <button class="btn small" id="fpUp" title="Up one level">↑ Up</button>
+          <input type="text" id="fpPath" spellcheck="false" placeholder="Type or paste a folder path and press Enter">
+          <button class="btn small" id="fpGo">Go</button>
+        </div>
+        <div class="crumbs" id="fpCrumbs"></div>
+      </div>
+      <div class="fp-list" id="fpList"></div>
+      <div class="fp-bottom">
+        <div class="hint" id="fpInfo" style="margin:0 0 8px"></div>
+        <div class="row">
+          <input type="text" id="newDir" placeholder="New folder name" class="grow" style="width:auto">
+          <button class="btn" id="mkDir">Create folder here</button>
+        </div>
+        <div class="row" style="justify-content:flex-end;margin-top:10px">
+          <button class="btn" id="fpNative" title="Open your system's own folder window" style="margin-right:auto">System folder picker…</button>
+          <button class="btn" id="bCancel">Cancel</button>
+          <button class="btn primary" id="bUse">Save here</button>
+        </div>
+      </div>
+    </div>
   </div>
 </dialog>
 
@@ -226,7 +259,8 @@ async function api(path, body) {
   if (!r.ok) throw new Error(data.error || r.statusText);
   return data;
 }
-function toast(msg, bad) { const t = $("#toast"); t.textContent = msg; t.style.display = "block";
+function toast(msg, bad) { const t = $("#toast"); const open = document.querySelector("dialog[open]");
+  if (open && t.parentElement !== open) open.appendChild(t); else if (!open && t.parentElement !== document.body) document.body.appendChild(t); t.textContent = msg; t.style.display = "block";
   t.style.borderColor = bad ? "var(--bad)" : "var(--line)"; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = "none", 4500); }
 
 let S = null, selected = new Set(), collapsed = new Set(), sortKey = null, sortDir = 1, openJobs = new Set(), notified = new Set();
@@ -248,26 +282,65 @@ $("#token").onchange = () => { saveSettings({ token: $("#token").value }); $("#t
 $("#openDest").onclick = () => api("/api/open", { path: S.settings.dest }).catch(e => toast(e.message, true));
 
 // ── Folder browser ──
-let bCur = "";
-async function bLoad(p) {
-  try { const d = await api("/api/browse?path=" + encodeURIComponent(p));
-    bCur = d.path; $("#bPath").textContent = d.path;
-    $("#bDisk").textContent = d.disk.free != null ? `${human(d.disk.free)} free of ${human(d.disk.total)}` : "";
-    $("#roots").innerHTML = d.roots.map(r => `<option ${r === "" ? "" : ""}>${esc(r)}</option>`).join("");
-    $("#roots").value = d.roots.find(r => d.path.startsWith(r)) || d.roots[0] || "";
-    const rows = (d.parent ? [`<div data-p="${esc(d.parent)}">⬑ ..</div>`] : [])
-      .concat(d.dirs.map(n => `<div data-n="${esc(n)}">📁 ${esc(n)}</div>`));
-    $("#bDirs").innerHTML = rows.join("") || '<div class="muted">No folders here</div>';
-    $("#bDirs").querySelectorAll("div[data-p]").forEach(x => x.onclick = () => bLoad(x.dataset.p));
-    $("#bDirs").querySelectorAll("div[data-n]").forEach(x => x.onclick = () => bLoad(d.path.replace(/[\\/]$/, "") + (d.path.includes("\\") ? "\\" : "/") + x.dataset.n));
-  } catch (e) { toast(e.message, true); }
+let bCur = "", bSeq = 0;
+const SEP = () => (bCur.includes("\\") ? "\\" : "/");
+async function loadSide() {
+  try {
+    const d = await api("/api/places");
+    const link = (p, label, sub, extra = "") => `<a data-go="${esc(p)}" title="${esc(p)}">${esc(label)}${sub ? `<small>${sub}</small>` : ""}${extra}</a>`;
+    let h = "<h4>Places</h4>" + link(d.dest, "Current download folder", esc(d.dest)) + d.places.map(p => link(p.path, p.label)).join("");
+    h += "<h4>Drives</h4>" + d.drives.map(v => {
+      const used = v.total ? (1 - v.free / v.total) * 100 : 0;
+      const sub = `${esc(v.kind)}${v.free != null ? " · " + human(v.free) + " free" : ""}`;
+      return link(v.path, v.label, sub, v.total ? `<div class="mini"><i style="width:${used.toFixed(0)}%"></i></div>` : "");
+    }).join("");
+    if (d.recent.length) h += "<h4>Recent</h4>" + d.recent.map(r => link(r, r.split(/[\\/]/).filter(Boolean).pop() || r, esc(r))).join("");
+    $("#fpSide").innerHTML = h;
+    $("#fpSide").querySelectorAll("a[data-go]").forEach(a => a.onclick = () => bLoad(a.dataset.go));
+  } catch (e) { $("#fpSide").innerHTML = `<div class="fp-msg bad">${esc(e.message)}</div>`; }
 }
-$("#browseBtn").onclick = () => { $("#browseDlg").showModal(); bLoad($("#dest").value); };
-$("#roots").onchange = () => bLoad($("#roots").value);
+async function bLoad(p) {
+  const seq = ++bSeq;
+  $("#fpList").innerHTML = '<div class="fp-msg" style="cursor:default;border:0">Opening…</div>';
+  $("#fpPath").value = p;
+  try {
+    const d = await api("/api/browse?path=" + encodeURIComponent(p));
+    if (seq !== bSeq) return;  // a newer click won
+    bCur = d.path; $("#fpPath").value = d.path; $("#fpUp").disabled = !d.parent;
+    $("#fpCrumbs").innerHTML = d.parts.map((x, i) => `${i ? "<span>›</span>" : ""}<a data-go="${esc(x.path)}">${esc(x.label)}</a>`).join("");
+    $("#fpCrumbs").querySelectorAll("a").forEach(a => a.onclick = () => bLoad(a.dataset.go));
+    const list = d.dirs.map(n => `<div data-n="${esc(n)}">📁 <span>${esc(n)}</span>${n.includes("__") ? '<span class="model">model</span>' : ""}</div>`).join("");
+    $("#fpList").innerHTML = d.error ? `<div class="fp-msg bad" style="cursor:default">${esc(d.error)}</div>`
+      : list || '<div class="fp-msg" style="cursor:default;border:0">No folders inside. You can save here, or create one below.</div>';
+    if (d.more) $("#fpList").insertAdjacentHTML("beforeend", `<div class="fp-msg">…and ${d.more} more. Type a path above to go straight there.</div>`);
+    $("#fpList").querySelectorAll("div[data-n]").forEach(x => x.onclick = () => bLoad(bCur.replace(/[\\/]$/, "") + SEP() + x.dataset.n));
+    const bits = [];
+    if (d.disk.free != null) bits.push(`${human(d.disk.free)} free of ${human(d.disk.total)}`);
+    if (!d.writable) bits.push('<span class="bad">you cannot write here</span>');
+    if (d.model_folders) bits.push(`<span class="good">${d.model_folders} model folder(s) already here</span>`);
+    if (d.asked !== d.path) bits.push(`<span class="warn">${esc(d.asked)} does not exist yet; showing the nearest folder that does</span>`);
+    $("#fpInfo").innerHTML = bits.join(" · ");
+    const name = d.parts.length ? d.parts[d.parts.length - 1].label : d.path;
+    $("#bUse").textContent = `Save to “${name}”`; $("#bUse").disabled = !d.writable;
+    document.querySelectorAll("#fpSide a").forEach(a => a.classList.toggle("on", a.dataset.go === d.path));
+  } catch (e) { if (seq === bSeq) $("#fpList").innerHTML = `<div class="fp-msg bad">${esc(e.message)}</div>`; }
+}
+$("#browseBtn").onclick = () => { $("#browseDlg").showModal(); loadSide(); bLoad($("#dest").value); };
+$("#fpUp").onclick = () => { const parts = $("#fpCrumbs").querySelectorAll("a"); if (parts.length > 1) bLoad(parts[parts.length - 2].dataset.go); };
+$("#fpGo").onclick = () => bLoad($("#fpPath").value.trim());
+$("#fpPath").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); bLoad($("#fpPath").value.trim()); } };
 $("#bCancel").onclick = () => $("#browseDlg").close();
-$("#bUse").onclick = () => { $("#browseDlg").close(); $("#dest").value = bCur; saveSettings({ dest: bCur }); };
+$("#bUse").onclick = () => { $("#browseDlg").close(); $("#dest").value = bCur; saveSettings({ dest: bCur }); toast("Models will be saved to " + bCur); };
 $("#mkDir").onclick = async () => { const n = $("#newDir").value.trim(); if (!n) return;
-  try { const r = await api("/api/mkdir", { parent: bCur, name: n }); $("#newDir").value = ""; bLoad(r.path); } catch (e) { toast(e.message, true); } };
+  try { const r = await api("/api/mkdir", { parent: bCur, name: n }); $("#newDir").value = ""; bLoad(r.path); }
+  catch (e) { $("#fpInfo").innerHTML = `<span class="bad">${esc(e.message)}</span>`; } };
+$("#newDir").onkeydown = e => { if (e.key === "Enter") $("#mkDir").click(); };
+$("#fpNative").onclick = async () => {
+  $("#fpNative").disabled = true; $("#fpNative").textContent = "Waiting for the system window…";
+  try { const r = await api("/api/pick-native", { start: bCur });
+    if (r.path) { $("#browseDlg").close(); $("#dest").value = r.path; saveSettings({ dest: r.path }); toast("Models will be saved to " + r.path); }
+  } catch (e) { $("#fpInfo").innerHTML = `<span class="bad">${esc(e.message)}</span>`; }
+  finally { $("#fpNative").disabled = false; $("#fpNative").textContent = "System folder picker…"; } };
 
 // ── Catalog ──
 function visibleRows() {

@@ -9,7 +9,7 @@ By default it fetches one ~4-bit quantization per GGUF model, plus its vision pr
 Run `download-ui.bat` on Windows or `./download-ui.sh` on Linux. A page opens in your browser. Keep the console window open while downloading.
 
 - **Catalog:** search, filter by family or size, tick models or a whole family, and see how much space the selection needs against what is free. Models already in the folder are marked "on disk".
-- **Save to:** type a folder, pick a recent one, or use **Browse…** to choose or create one. Free space is shown. **Open** shows it in your file manager.
+- **Save to:** type a folder, pick a recent one, or use **Browse…**. The chooser lists your drives with free space, shortcuts (Home, Desktop, Documents, Downloads, recent folders), a clickable path and a box to paste one. It can create folders, marks folders that already hold models, and warns where you cannot write. **System folder picker…** opens Windows' own folder window instead. **Open** shows the folder in your file manager.
 - **Quantization / Whole repository:** fetch a different GGUF size (for example Q5_K_M) or every file. Both apply to models queued after you change them.
 - **Downloads:** progress for each model and each file, speed and time left, with Pause, Resume, Cancel, Retry and "Delete partial files". The overall progress shows in the header and the browser tab.
 - **Find new models:** search Hugging Face for new uploads (newest first, or by downloads or likes). **Add…** reads the repository's files, lets you choose which quantization to keep, and puts the model in `custom-models.json`. It then shows in the catalog under "Custom". Search results are not checked by anyone: look at a model's page before you add it.

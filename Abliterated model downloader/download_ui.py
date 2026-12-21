@@ -431,27 +431,142 @@ def remove_custom(repo):
 
 # ── Folders ──────────────────────────────────────────────────────────────────
 
+HIDDEN_DIRS = {"$recycle.bin", "system volume information", "$windows.~bt", "$windows.~ws",
+               "recovery", "config.msi", "msocache", "__pycache__", "lost+found", "proc", "sys", "dev"}
+DRIVE_KINDS = {2: "Removable", 3: "Local disk", 4: "Network", 5: "CD/DVD", 6: "RAM disk"}
+
+
+def with_timeout(func, seconds, default):
+    """Run func() in a thread; give up after seconds (slow network or card-reader drives)."""
+    box = {}
+
+    def run():
+        try:
+            box["v"] = func()
+        except BaseException as err:  # handed back to the caller below
+            box["e"] = err
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(seconds)
+    if "e" in box:
+        raise box["e"]
+    return box.get("v", default)
+
+
+def list_drives():
+    drives = []
+    if os.name == "nt":
+        import ctypes
+        kernel = ctypes.windll.kernel32
+        mask = kernel.GetLogicalDrives()  # a bitmask: answers at once, touches no disk
+        for i, letter in enumerate(string.ascii_uppercase):
+            if mask >> i & 1:
+                root = f"{letter}:\\"
+                kind = kernel.GetDriveTypeW(ctypes.c_wchar_p(root))
+                drives.append({"path": root, "label": f"{letter}:", "kind": DRIVE_KINDS.get(kind, "Drive"),
+                               "slow": kind in (2, 4, 5)})
+    else:
+        drives.append({"path": "/", "label": "/", "kind": "System", "slow": False})
+        for base in ("/mnt", "/media", f"/media/{os.environ.get('USER', '')}", "/run/media"):
+            try:
+                for entry in os.scandir(base):
+                    if entry.is_dir() and os.path.ismount(entry.path):
+                        drives.append({"path": entry.path, "label": entry.name, "kind": "Mounted", "slow": True})
+            except OSError:
+                pass
+
+    def usage(drive):
+        info = with_timeout(lambda: disk_info(drive["path"]), 1.0 if drive["slow"] else 2.0,
+                            {"free": None, "total": None})
+        drive.update(info)
+
+    threads = [threading.Thread(target=usage, args=(d,), daemon=True) for d in drives]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(2.5)
+    return drives
+
+
+def list_places():
+    home = os.path.expanduser("~")
+    places = [{"label": "This program", "path": HERE}, {"label": "Home", "path": home}]
+    for name in ("Desktop", "Documents", "Downloads"):
+        for base in (home, os.path.join(home, "OneDrive")):
+            candidate = os.path.join(base, name)
+            if os.path.isdir(candidate):
+                places.append({"label": name, "path": candidate})
+                break
+    return places
+
+
 def browse(path):
     path = os.path.abspath(os.path.expanduser(path or settings["dest"]))
+    asked = path
     while not os.path.isdir(path):
         parent = os.path.dirname(path)
         if parent == path:
             break
         path = parent
+    error = None
+
+    def scan():
+        out = []
+        with os.scandir(path) as entries:
+            for entry in entries:
+                try:
+                    if not entry.is_dir() or entry.name.startswith((".", "$")):
+                        continue
+                    if entry.name.lower() in HIDDEN_DIRS:
+                        continue
+                    out.append(entry.name)
+                except OSError:
+                    continue
+        return sorted(out, key=str.lower)
+
     try:
-        names = sorted((n for n in os.listdir(path)
-                        if not n.startswith(".") and os.path.isdir(os.path.join(path, n))), key=str.lower)
-    except OSError as error:
-        names, path = [], path
-        log(f"cannot list {path}: {error}")
-    roots = []
-    if os.name == "nt":
-        roots = [f"{d}:\\" for d in string.ascii_uppercase if os.path.isdir(f"{d}:\\")]
-    else:
-        roots = ["/"] + [p for p in ("/mnt", "/media", os.path.expanduser("~")) if os.path.isdir(p)]
+        names = with_timeout(scan, 8.0, None)
+        if names is None:
+            names, error = [], "This folder took too long to open (a slow network or removable drive?)."
+    except OSError as err:
+        names, error = [], f"Cannot open this folder: {err.strerror or err}"
+    parts = []
+    probe = path
+    while True:
+        head, tail = os.path.split(probe)
+        parts.insert(0, {"label": tail or probe, "path": probe})
+        if not tail or head == probe:
+            break
+        probe = head
     parent = os.path.dirname(path)
-    return {"path": path, "parent": parent if parent != path else None, "dirs": names[:500],
-            "roots": roots, "disk": disk_info(path)}
+    return {
+        "path": path, "asked": asked, "parent": parent if parent != path else None, "parts": parts,
+        "dirs": names[:1000], "more": max(0, len(names) - 1000), "error": error,
+        "writable": os.access(path, os.W_OK),
+        "model_folders": sum(1 for n in names if "__" in n),
+        "disk": with_timeout(lambda: disk_info(path), 2.0, {"free": None, "total": None}),
+    }
+
+
+def pick_native(start):
+    """Open the system's own folder dialog (tkinter, in a child process). None if cancelled."""
+    code = (
+        "import sys, tkinter as tk\n"
+        "from tkinter import filedialog\n"
+        "root = tk.Tk(); root.withdraw(); root.attributes('-topmost', True)\n"
+        "path = filedialog.askdirectory(initialdir=sys.argv[1], title='Choose where to save models', mustexist=False)\n"
+        "sys.stdout.write(path or '')\n"
+    )
+    try:
+        done = subprocess.run([sys.executable, "-c", code, start or HERE], capture_output=True,
+                              text=True, timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as err:
+        raise ValueError(f"the system folder dialog could not open: {err}")
+    if done.returncode != 0:
+        raise ValueError("the system folder dialog is not available here (Python was installed without tkinter)")
+    chosen = done.stdout.strip()
+    return os.path.abspath(chosen) if chosen else None
 
 
 def open_folder(path):
@@ -538,6 +653,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, state())
             if url.path == "/api/browse":
                 return self.send(200, browse(query.get("path", "")))
+            if url.path == "/api/places":
+                return self.send(200, {"places": list_places(), "drives": list_drives(),
+                                       "recent": [r for r in settings["recent"] if os.path.isdir(r)],
+                                       "dest": settings["dest"]})
             if url.path == "/api/discover":
                 return self.send(200, discover(query.get("q", ""), query.get("sort", ""),
                                                query.get("gguf", "1") == "1"))
@@ -578,6 +697,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("a folder name, not a path")
                 os.makedirs(target, exist_ok=True)
                 return self.send(200, {"path": target})
+            if path == "/api/pick-native":
+                return self.send(200, {"path": pick_native(str(data.get("start", "")))})
             if path == "/api/queue":
                 return self.send(200, {"added": add_jobs([int(i) for i in data.get("indexes", [])])})
             if path == "/api/job":
@@ -604,7 +725,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(404, {"error": "not found"})
         except urllib.error.HTTPError as error:
             return self.send(502, {"error": dm.explain_http(error)})
-        except (OSError, ValueError, KeyError, TypeError) as error:
+        except ValueError as error:
+            return self.send(400, {"error": str(error)})
+        except (OSError, KeyError, TypeError) as error:
             return self.send(400, {"error": f"{type(error).__name__}: {error}"})
 
 
